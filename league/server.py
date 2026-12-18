@@ -1,6 +1,7 @@
 """Hearth P2.2 private loopback authority. Run with a dedicated state directory."""
 import casual
 import ctypes as c
+import ctypes.util
 import hashlib
 import json
 import os
@@ -20,7 +21,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 VERSION = dict(protocol=2, engine='manual-1', deck='numbers-40-v1',
                catalog='numbers-v1', rules='free-1', reward='none-1')
 random = secrets.SystemRandom()
-sodium = c.CDLL('libsodium.so')
+def _load_sodium():
+    candidates = []
+    found = ctypes.util.find_library('sodium')
+    if found:
+        candidates.append(found)
+    candidates.extend(('libsodium.so', 'libsodium.so.26', 'libsodium.so.23'))
+    last_err = None
+    for name in candidates:
+        try:
+            return c.CDLL(name)
+        except OSError as exc:
+            last_err = exc
+    raise RuntimeError(
+        'libsodium not found. Install it (e.g. "sudo apt install libsodium23" on Debian/Ubuntu '
+        'or "sudo pacman -S libsodium" on Arch).'
+    ) from last_err
+
+
+sodium = _load_sodium()
 if sodium.sodium_init() < 0:
     raise RuntimeError('Cannot initialize libsodium')
 sodium.crypto_pwhash_str_alg.argtypes = [
