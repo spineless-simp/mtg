@@ -28,6 +28,76 @@ inline float seatSpan(float viewport) {
   return std::clamp(viewport - 32, 1248.f, 1840.f);
 }
 
+inline constexpr float kCenterBarH = 38.f;
+inline constexpr float kLocalHandW = 180.f;
+inline constexpr float kLocalRailW = 264.f;
+inline constexpr float kLocalPanelH = 202.f;
+
+inline float tableSplit(int n) {
+  return n == 2 ? 282.f : n == 3 ? 290.f : 298.f;
+}
+
+inline Rect centerBar(int n, float viewport = 1280) {
+  const float span = seatSpan(viewport);
+  const float left = 640 - span / 2;
+  return {left, tableSplit(n), span, kCenterBarH};
+}
+
+inline Rect localHand(int n, int focus = -1, float viewport = 1280) {
+  const float span = seatSpan(viewport);
+  const float left = 640 - span / 2;
+  if (focus >= 0 && focus < n)
+    return {left, 42, kLocalHandW, 752};
+  const float top = tableSplit(n) + kCenterBarH + 4.f + 36.f;
+  return {left, top, kLocalHandW, 794.f - top};
+}
+
+inline Rect localPanel(int n, int focus = -1, float viewport = 1280) {
+  const float span = seatSpan(viewport);
+  const float left = 640 - span / 2;
+  if (focus >= 0 && focus < n)
+    return {left + span - kLocalRailW, 794.f - kLocalPanelH, kLocalRailW,
+            kLocalPanelH};
+  return {left + span - kLocalRailW, 794.f - kLocalPanelH, kLocalRailW,
+          kLocalPanelH};
+}
+
+// Full-height table layout: opponents sit above a shared action/phase bar, and
+// the local player's playmat extends all the way to the bottom of the screen
+// with hand on the left and zones + action panel on the right.
+inline std::vector<Seat> tableSeats(int n, int focus = -1,
+                                    float viewport = 1280) {
+  if (n < 2 || n > 4)
+    return {};
+  std::vector<Seat> result(n);
+  const float span = seatSpan(viewport);
+  const float left = 640 - span / 2;
+  if (focus >= 0 && focus < n) {
+    result[focus] = partition({left, 6, span, 788}, kLocalRailW);
+    result[focus].board.x += kLocalHandW + 6.f;
+    result[focus].board.w -= kLocalHandW + 6.f;
+    result[focus].zones.h = 794.f - kLocalPanelH - 6.f - result[focus].zones.y;
+    return result;
+  }
+  const float split = tableSplit(n);
+  const float oppRail = n == 2 ? 164 : n == 3 ? 132 : 106;
+  const float width = (span - 12 * (n - 2)) / (n - 1);
+  const float localTop = split + kCenterBarH + 4.f;
+  const float localH = 794.f - localTop;
+  const Rect localArea{left, localTop, span, localH};
+  result[0] = {
+      localArea,
+      {left, localTop, span, 36},
+      {left + kLocalHandW + 6.f, localTop + 36,
+       span - kLocalHandW - kLocalRailW - 12.f, localH - 36},
+      {left + span - kLocalRailW, localTop + 36, kLocalRailW,
+       localH - 36 - kLocalPanelH - 6.f}};
+  for (int i = 1; i < n; ++i)
+    result[i] =
+        partition({left + (i - 1) * (width + 12), 6, width, split - 10}, oppRail);
+  return result;
+}
+
 // Indices are viewer-relative. The local seat is always zero. Focusing never
 // renumbers the other seats and their empty rectangles cannot receive input.
 inline std::vector<Seat> seats(int n, int focus = -1, float viewport = 1280) {

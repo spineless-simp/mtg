@@ -3,7 +3,7 @@ from pathlib import Path
 import zipfile
 
 root=Path('build/P3.10')
-classes={'Bridge','Bridge$1','Bridge$Answer','Bridge$DecisionWatcher','Setup$PriorityConstructed','Setup','Setup$TrainingBot',
+classes={'Bridge','Bridge$1','Bridge$Answer','Bridge$DecisionWatcher','Bridge$SeatPlayer','Setup$PriorityConstructed','Setup','Setup$TrainingBot',
          'Setup$QuickCommander','Setup$QuickConstructed','ReplayIds','ReplayIds$1','Project'}
 allowed={'hearth','ids.jar'} | {'java/'+name+'.class' for name in classes}
 files={str(p.relative_to(root)) for p in root.rglob('*') if p.is_symlink() or not p.is_dir()}

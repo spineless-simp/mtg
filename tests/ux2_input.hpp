@@ -58,10 +58,18 @@ static void smoke(Room &room, bool changed) {
   if (step == 0 && room.engine && v["hand"].empty()) {
     if (!v["prompt"]["options"].empty() && previous != v["sequence"].asInt()) {
       previous = v["sequence"].asInt();
-      click(1119, 665);
+      if (!room.buttons.empty())
+        click(room.buttons[0].cx(), room.buttons[0].cy());
     }
     return;
   }
+  const Rect handBox = room.handRect();
+  const Rect boardBox = room.region[0].board;
+  const Rect graveBox = Layout::zone(room.region[0], 2);
+  const float dropX = boardBox.x + boardBox.w * .4f;
+  const float dropY = boardBox.cy();
+  const float handX = handBox.cx();
+  const float handY = handBox.cy();
   if (step == 0) {
     click(97, 22);
     step++;
@@ -71,7 +79,7 @@ static void smoke(Room &room, bool changed) {
     step++;
   } else if (step == 2) {
     check(room.focus == -1, "restore table");
-    click(482, 688, SDL_BUTTON_RIGHT);
+    click(handX, handY, SDL_BUTTON_RIGHT);
     step++;
   } else if (step == 3) {
     check(!room.peek.empty(), "inspect hand");
@@ -79,27 +87,27 @@ static void smoke(Room &room, bool changed) {
     step++;
   } else if (step == 4) {
     check(room.peek.empty(), "dismiss inspection");
-    mouse(true, 482, 688);
-    click(482, 688, SDL_BUTTON_RIGHT);
-    mouse(false, 420, 433);
+    mouse(true, handX, handY);
+    click(handX, handY, SDL_BUTTON_RIGHT);
+    mouse(false, dropX, dropY);
     step++;
   } else if (step == 5) {
     check(room.pressed.empty() && !room.grab && room.peek.empty() &&
               board.empty(),
           "right click cancel");
     if (room.engine) {
-      reordered = room.order.at(3);
-      drag(482, 688, 135, 690);
+      reordered = room.order.back();
+      drag(handX, handBox.y + handBox.h - 90.f, handX, handBox.y + 20.f);
     } else {
       // A press and release may arrive without an intervening motion event.
-      mouse(true, 482, 688);
-      mouse(false, 420, 433);
+      mouse(true, handX, handY);
+      mouse(false, dropX, dropY);
     }
     step++;
   } else if (!room.engine) {
     if (step == 6 && board.size() == 1) {
       check(v["hand"].size() == 6, "manual drop");
-      click(420, 433);
+      click(dropX, dropY);
       step++;
     } else if (step == 7 && board[0]["a"] == 90) {
       key(SDLK_C);
@@ -108,7 +116,7 @@ static void smoke(Room &room, bool changed) {
       key(SDLK_G);
       step++;
     } else if (step == 9 && board.empty()) {
-      click(1130, 525);
+      click(graveBox.cx(), graveBox.cy());
       step++;
     } else if (step == 10) {
       check(room.zoneSeat == 0 && room.zoneIndex == 2, "open graveyard");
@@ -139,9 +147,8 @@ static void smoke(Room &room, bool changed) {
   } else if (step == 7 || step == 8) {
     // Use the visible card centre once the previous hand fan has settled.
     for (const auto &f : room.cards) {
-      auto a = room.anim.find(f.key);
-      if (f.zone == "hand" && a != room.anim.end() &&
-          abs(a->second.x - f.p.x) > 3)
+      if (f.zone == "hand" &&
+          abs(room.director.currentPose(f.key, f.p).x - f.p.x) > 3)
         return;
     }
     const J &p = v["prompt"];
@@ -156,16 +163,19 @@ static void smoke(Room &room, bool changed) {
                p["message"].asString().find("ulligan") != string::npos) {
       for (int i = 0; i < int(p["options"].size()); ++i)
         if (p["options"][i] == "Keep") {
-          click(1119, 665 + i * 30);
-          kept = true;
-          return;
+          for (size_t b = 0; b < room.buttons.size(); ++b)
+            if (room.optionIds[b] == i) {
+              click(room.buttons[b].cx(), room.buttons[b].cy());
+              kept = true;
+              return;
+            }
         }
       throw runtime_error("Missing Keep option");
     } else if (v["priority"]["pass"].asBool()) {
       if (!played) {
         for (const auto &f : room.cards)
           if (f.zone == "hand" && f.name == "Swamp" && room.linked(f) >= 0) {
-            drag(f.p.x, f.p.y, 520, 433);
+            drag(f.p.x, f.p.y, dropX, dropY);
             played = true;
             return;
           }
@@ -174,7 +184,8 @@ static void smoke(Room &room, bool changed) {
       if (played && !board.empty())
         step = 8;
     } else {
-      click(1119, 665);
+      if (!room.buttons.empty())
+        click(room.buttons[0].cx(), room.buttons[0].cy());
     }
   }
 }

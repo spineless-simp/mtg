@@ -114,6 +114,18 @@ static void geography() {
     }
   }
   assert(seats(1).empty() && seats(5).empty());
+  for (int n : {2, 3, 4}) {
+    auto t = tableSeats(n, -1, 1280);
+    auto bar = centerBar(n, 1280);
+    auto hand = localHand(n, -1, 1280);
+    auto pnl = localPanel(n, -1, 1280);
+    assert(!overlap(t[1].area, bar) && !overlap(bar, t[0].area));
+    assert(!overlap(hand, t[0].board) && !overlap(t[0].board, t[0].zones));
+    assert(!overlap(t[0].zones, pnl) && !overlap(t[0].board, pnl));
+    assert(t[0].area.y + t[0].area.h == 794.f);
+    assert(t[0].board.h >= 400.f && t[0].board.w >= 780.f);
+    verify(t[0].board, army(), false);
+  }
 }
 static void grouping() {
   auto r = seats(4)[1].board;

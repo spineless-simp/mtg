@@ -233,6 +233,13 @@ def public_action(state, p, q):
         if cmd in ('suspend','resume'):
             change(state,p,q)
             return True
+        if cmd=='pace':
+            fields(q,'op v room token request rev cmd ms')
+            seat_id=state['seats'].index(p)
+            check(0<=seat_id<state['engine']['humans'],'Decision unavailable')
+            ms=integer(q,'ms',0,5000)
+            state['botPace']=ms/1000.0
+            return False
         e=state['engine']
         # Hold/cancel can only revoke permission. Honor them at the next
         # uncommitted opportunity, even if another pass beat the packet.
@@ -390,7 +397,7 @@ def dispatch(db, q):
         p = next(p for p in s['seats'] if p['name'] == name)
         cmd = string(q,'cmd')
         rev = integer(q, 'rev', 0, 2**63 - 1)
-        if 'engine' in s and cmd == 'plan' and q.get('mode') in ('early','hold','cancel','stop'):
+        if 'engine' in s and (cmd == 'pace' or (cmd == 'plan' and q.get('mode') in ('early','hold','cancel','stop'))):
             check(rev <= s['rev'], 'Stale view. Try again')
         else:
             check(rev == s['rev'], 'Stale view. Try again')

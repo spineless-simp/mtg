@@ -119,7 +119,7 @@ def run(folder):
         v=next_prompt(v)
         assert v['seats'][0]['mana']['B']==2
         capture('tapped')
-        creature=card(v,'Walking Corpse')
+        creature=next(c['id'] for c in v['hand'] if c['name'] in ('Walking Corpse','Child of Night','Vampire Interloper'))
         before=v['sequence']
         v=play(v,creature)
         assert v['sequence']==before+1 and v['prompt']['type']=='SELECT' and v['stack']

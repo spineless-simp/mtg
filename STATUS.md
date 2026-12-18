@@ -4,7 +4,7 @@ See [HANDOFF.md](HANDOFF.md) for the agent restart checklist.
 
 December 18 · Chris accepted UX1 (“Advance. This looks great.”). UX1 remains tagged ux1-playtest. Original P3 signoff is separate. UX2 is the current gate. Do not advance to UX3 without explicit instruction. No active runtime goal was present.
 
-Launch `./table --four` for a fresh four-player XMage Commander game as Maple with three bots. Replace four with two or three for the other compositions. Add `--humans` for independent authenticated windows or `--manual` for free tables. `./table --stress` is an explicitly separate read-only layout test. All instructions, observations, evidence and limitations are in UX.md. See [open playtest feedback](UX.md#open-playtest-feedback) for the Mountain response stop, pending spell visibility, redundant mana payment and land clicks opening inspection. On resume, read the user's latest feedback and retest any fixes here before offering the next checkpoint.
+Launch `./table --four` for a fresh four-player XMage Commander game as Maple with three bots. Replace four with two or three for the other compositions. Add `--humans` for independent authenticated windows or `--manual` for free tables. `./table --stress` is an explicitly separate read-only layout test. All instructions, observations, evidence and limitations are in UX.md. The four feedback items in [open playtest feedback](UX.md#open-playtest-feedback) (routine basic-land response stop, pending stack card faces on the table, unambiguous floating mana auto-payment, and duplicate-land exposure/undo) have been fixed and verified with automated suites; live desktop re-playtest is pending before offering the next checkpoint.
 
 ## Previous presentation checkpoint (accepted)
 

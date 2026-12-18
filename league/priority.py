@@ -46,6 +46,13 @@ def normalize(views, d):
                      and options[:1] == ['Pass priority'] and kinds[:1] == ['pass']
                      and len(kinds) == len(options) and isinstance(d.get('optionsKey'), list)
                      and type(d.get('event')) is int)
+    auto_mana = d.get('autoMana')
+    if (type(auto_mana) is int and 0 <= auto_mana < len(options)
+            and q.get('type') == 'PLAY_MANA' and len(kinds) == len(options)
+            and kinds[auto_mana] == 'mana' and options[auto_mana].startswith('Spend ')):
+        d['autoMana'] = auto_mana
+    else:
+        d.pop('autoMana', None)
     return d
 
 

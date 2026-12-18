@@ -21,10 +21,92 @@ public final class Bridge {
     static boolean replay, direct, pace;
     static int botActedTurn = -1;
     static PhaseStep botActedStep;
-    static final List<UUID> undoableSwamps = new ArrayList<>();
+    static final List<UUID> undoableLands = new ArrayList<>();
     static UUID undoActor;
     static int undoTurn = -1, undoEvents = -1;
     static PhaseStep undoStep;
+    static final Set<String> BASIC_LANDS = Set.of("Plains", "Island", "Swamp", "Mountain", "Forest", "Wastes");
+    static final ManaType[] SPENDABLE_MANA = {
+        ManaType.WHITE, ManaType.BLUE, ManaType.BLACK, ManaType.RED, ManaType.GREEN, ManaType.COLORLESS
+    };
+
+    static final class SeatPlayer extends HumanPlayer {
+        transient mage.abilities.costs.mana.ManaCost pendingCost;
+        transient mage.abilities.Ability pendingSpell;
+        transient mage.target.Target pendingTarget;
+        transient mage.abilities.Ability pendingTargetAbility;
+
+        SeatPlayer(String name, RangeOfInfluence range, int skill) {
+            super(name, range, skill);
+        }
+
+        SeatPlayer(SeatPlayer other) {
+            super(other);
+        }
+
+        @Override
+        public SeatPlayer copy() {
+            return new SeatPlayer(this);
+        }
+
+        @Override
+        public boolean playMana(mage.abilities.Ability spell,
+                mage.abilities.costs.mana.ManaCost unpaidMana, String prompt, Game g) {
+            if (g != Bridge.game) return super.playMana(spell, unpaidMana, prompt, g);
+            pendingCost = unpaidMana;
+            pendingSpell = spell;
+            try {
+                return super.playMana(spell, unpaidMana, prompt, g);
+            } finally {
+                pendingCost = null;
+                pendingSpell = null;
+            }
+        }
+
+        @Override
+        public boolean chooseTarget(mage.constants.Outcome outcome, mage.target.Target target,
+                mage.abilities.Ability source, Game g) {
+            if (g != Bridge.game) return super.chooseTarget(outcome, target, source, g);
+            var prevTarget = pendingTarget;
+            var prevAbility = pendingTargetAbility;
+            pendingTarget = target;
+            pendingTargetAbility = source;
+            try {
+                return super.chooseTarget(outcome, target, source, g);
+            } finally {
+                pendingTarget = prevTarget;
+                pendingTargetAbility = prevAbility;
+            }
+        }
+
+        @Override
+        public boolean choose(mage.constants.Outcome outcome, mage.target.Target target,
+                mage.abilities.Ability source, Game g, Map<String, Serializable> options) {
+            if (g != Bridge.game) return super.choose(outcome, target, source, g, options);
+            var prevTarget = pendingTarget;
+            var prevAbility = pendingTargetAbility;
+            pendingTarget = target;
+            pendingTargetAbility = source;
+            try {
+                return super.choose(outcome, target, source, g, options);
+            } finally {
+                pendingTarget = prevTarget;
+                pendingTargetAbility = prevAbility;
+            }
+        }
+    }
+
+    // XMage 1.4.63V2's TargetCardInTargetPlayersGraveyard overrides only the
+    // 3-arg canTarget, so possibleTargets() can include other players' cards.
+    private static void filterTargetCandidates(Player p, List<Answer> list) {
+        if (!(p instanceof SeatPlayer sp)
+                || !(sp.pendingTarget instanceof mage.target.common.TargetCardInTargetPlayersGraveyard t)
+                || sp.pendingTargetAbility == null)
+            return;
+        list.removeIf(a -> a.value() instanceof UUID id
+                && !t.contains(id)
+                && !t.canTarget(id, sp.pendingTargetAbility, game));
+    }
 
     // Game-scoped watcher so AI simulations clone counters instead of mutating shared state.
     public static final class DecisionWatcher extends mage.watchers.Watcher {
@@ -53,7 +135,7 @@ public final class Bridge {
                 case SPELL_CAST, TRIGGERED_ABILITY, COPIED_STACKOBJECT,
                         LAND_PLAYED -> events++;
                 case ACTIVATED_ABILITY -> {
-                    if (!isBasicSwampMana(event, game)) events++;
+                    if (!isRoutineLandManaEvent(event, game)) events++;
                 }
                 case DREW_CARD -> draws++;
                 default -> {}
@@ -61,22 +143,69 @@ public final class Bridge {
         }
     }
 
-    private static boolean isBasicSwampMana(GameEvent event, Game game) {
-        if (game == null || event.getSourceId() == null || event.getTargetId() == null) return false;
-        var perm = game.getBattlefield().getPermanent(event.getSourceId());
-        if (perm == null || !perm.isLand(game) || !"Swamp".equals(perm.getName())) return false;
+    private static ManaType basicLandColor(String name) {
+        return switch (name) {
+            case "Plains" -> ManaType.WHITE;
+            case "Island" -> ManaType.BLUE;
+            case "Swamp" -> ManaType.BLACK;
+            case "Mountain" -> ManaType.RED;
+            case "Forest" -> ManaType.GREEN;
+            case "Wastes" -> ManaType.COLORLESS;
+            default -> null;
+        };
+    }
+
+    private static boolean isRoutineManaAbility(mage.abilities.Ability a,
+            mage.game.permanent.Permanent perm, Game g) {
+        if (a == null || perm == null || g == null || !perm.isLand(g)) return false;
+        if (!(a instanceof mage.abilities.mana.BasicManaAbility bma)) return false;
+        if (bma.isPoolDependant()) return false;
+        if (bma.getEffects().size() != 1
+                || !(bma.getEffects().get(0) instanceof mage.abilities.effects.mana.BasicManaEffect bme))
+            return false;
+        mage.Mana template = bme.getManaTemplate();
+        if (template == null || template instanceof mage.ConditionalMana || template.count() != 1)
+            return false;
+        return bma.getCosts().size() == 1
+                && bma.getCosts().get(0) instanceof mage.abilities.costs.common.TapSourceCost
+                && bma.getManaCosts().isEmpty();
+    }
+
+    private static boolean isRoutineManaSource(mage.game.permanent.Permanent perm, Game g) {
+        if (perm == null || g == null || !perm.isLand(g)) return false;
+        var activated = perm.getAbilities(g).getActivatedAbilities(Zone.BATTLEFIELD);
+        if (activated.isEmpty()) return false;
+        for (var a : activated) {
+            if (!isRoutineManaAbility(a, perm, g)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isRoutineLandManaEvent(GameEvent event, Game g) {
+        if (g == null || event.getSourceId() == null || event.getTargetId() == null) return false;
+        var perm = g.getBattlefield().getPermanent(event.getSourceId());
+        if (perm == null || !perm.isLand(g)) return false;
         UUID abilityId = event.getTargetId();
         for (var manaAbility : perm.getAbilities().getActivatedManaAbilities(Zone.BATTLEFIELD)) {
-            if (abilityId.equals(manaAbility.getId())) return true;
+            if (abilityId.equals(manaAbility.getId())) {
+                return isRoutineManaAbility(manaAbility, perm, g);
+            }
         }
         return false;
     }
 
-    private static boolean isBattlefieldSwamp(UUID controllerId, UUID sourceId) {
-        if (game == null || controllerId == null || sourceId == null) return false;
+    private static ManaType undoableLandColor(UUID controllerId, UUID sourceId) {
+        if (game == null || controllerId == null || sourceId == null) return null;
         var perm = game.getBattlefield().getPermanent(sourceId);
-        return perm != null && controllerId.equals(perm.getControllerId())
-                && perm.isLand(game) && "Swamp".equals(perm.getName());
+        if (perm == null || !controllerId.equals(perm.getControllerId())
+                || !perm.isLand(game) || !BASIC_LANDS.contains(perm.getName()))
+            return null;
+        ManaType color = basicLandColor(perm.getName());
+        if (color == null) return null;
+        var activated = perm.getAbilities(game).getActivatedAbilities(Zone.BATTLEFIELD);
+        if (activated.size() != 1 || !isRoutineManaAbility(activated.get(0), perm, game)) return null;
+        var bme = (mage.abilities.effects.mana.BasicManaEffect) activated.get(0).getEffects().get(0);
+        return bme.getManaTemplate().get(color) == 1 ? color : null;
     }
 
     private static void syncUndoWindow(Player p) {
@@ -85,7 +214,7 @@ public final class Bridge {
         var step = game.getTurnStepType();
         if (!Objects.equals(undoActor, p.getId()) || undoTurn != game.getTurnNum()
                 || undoStep != step || undoEvents != ev) {
-            undoableSwamps.clear();
+            undoableLands.clear();
             undoActor = p.getId();
             undoTurn = game.getTurnNum();
             undoStep = step;
@@ -93,30 +222,32 @@ public final class Bridge {
         }
     }
 
-    private static boolean canUndoMana(Player p, UUID swampId) {
-        if (!direct || swampId == null || !undoableSwamps.contains(swampId)
-                || !isBattlefieldSwamp(p.getId(), swampId))
+    private static boolean canUndoMana(Player p, UUID landId) {
+        if (!direct || landId == null || !undoableLands.contains(landId))
             return false;
-        var perm = game.getBattlefield().getPermanent(swampId);
+        ManaType color = undoableLandColor(p.getId(), landId);
+        if (color == null) return false;
+        var perm = game.getBattlefield().getPermanent(landId);
         if (perm == null || !perm.isTapped())
             return false;
         for (var item : p.getManaPool().getManaItems()) {
-            if (swampId.equals(item.getSourceId()) && !item.isConditional()
-                    && item.getBlack() == 1 && item.count() == 1)
+            if (landId.equals(item.getSourceId()) && !item.isConditional()
+                    && item.get(color) == 1 && item.count() == 1)
                 return true;
         }
         return false;
     }
 
-    private static void undoMana(Player p, UUID swampId) {
-        if (!canUndoMana(p, swampId))
+    private static void undoMana(Player p, UUID landId) {
+        if (!canUndoMana(p, landId))
             return;
-        var perm = game.getBattlefield().getPermanent(swampId);
+        ManaType color = undoableLandColor(p.getId(), landId);
+        var perm = game.getBattlefield().getPermanent(landId);
         var kept = new ArrayList<mage.players.ManaPoolItem>();
         boolean removed = false;
         for (var item : p.getManaPool().getManaItems()) {
-            if (!removed && swampId.equals(item.getSourceId()) && !item.isConditional()
-                    && item.getBlack() == 1 && item.count() == 1) {
+            if (!removed && landId.equals(item.getSourceId()) && !item.isConditional()
+                    && item.get(color) == 1 && item.count() == 1) {
                 removed = true;
                 continue;
             }
@@ -125,12 +256,121 @@ public final class Bridge {
         if (removed && perm != null) {
             p.getManaPool().restoreMana(kept);
             perm.setTapped(false);
-            undoableSwamps.remove(swampId);
+            undoableLands.remove(landId);
         }
+    }
+
+    private static Integer unambiguousManaIndex(Player p, List<Answer> list) {
+        if (!Setup.starter || !direct || !(p instanceof SeatPlayer sp)) return null;
+        var cost = sp.pendingCost;
+        var spell = sp.pendingSpell;
+        if (cost == null || spell == null || cost.isPaid() || cost.isPhyrexian()
+                || cost.getSourceFilter() != null)
+            return null;
+        var pool = p.getManaPool();
+        if (!pool.isAutoPayment() || !pool.getConditionalMana().isEmpty()) return null;
+        var items = pool.getManaItems();
+        if (items.isEmpty()) return null;
+        Map<ManaType,Integer> available = new EnumMap<>(ManaType.class);
+        for (var t : SPENDABLE_MANA) available.put(t, 0);
+        int poolTotal = 0;
+        for (var item : items) {
+            if (item == null || item.isConditional() || item.getFlag()) return null;
+            for (var t : SPENDABLE_MANA) {
+                int amt = item.get(t);
+                if (amt > 0) {
+                    if (game.getContinuousEffects().asThoughMana(
+                            t, item, spell.getSourceId(), spell, p.getId(), game) != t)
+                        return null;
+                    available.merge(t, amt, Integer::sum);
+                    poolTotal += amt;
+                }
+            }
+            if (item.count() != sumItem(item)) return null;
+        }
+        if (poolTotal <= 0) return null;
+        Map<ManaType,Integer> required = new EnumMap<>(ManaType.class);
+        for (var t : SPENDABLE_MANA) required.put(t, 0);
+        int[] genericRef = {0};
+        if (!collectSimpleCost(cost, required, genericRef)) return null;
+        int leftover = 0;
+        for (var t : SPENDABLE_MANA) {
+            int diff = available.get(t) - required.get(t);
+            if (diff < 0) return null;
+            leftover += diff;
+        }
+        if (leftover != genericRef[0]) return null;
+        ManaType pick = null;
+        for (var t : SPENDABLE_MANA) {
+            if (required.get(t) > 0) {
+                pick = t;
+                break;
+            }
+        }
+        if (pick == null && genericRef[0] > 0) {
+            for (var t : SPENDABLE_MANA) {
+                if (available.get(t) > 0) {
+                    pick = t;
+                    break;
+                }
+            }
+        }
+        if (pick == null) return null;
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).value() == pick) return i;
+        }
+        return null;
+    }
+
+    private static int sumItem(mage.players.ManaPoolItem item) {
+        int s = 0;
+        for (var t : SPENDABLE_MANA) s += item.get(t);
+        return s;
+    }
+
+    private static boolean collectSimpleCost(mage.abilities.costs.mana.ManaCost cost,
+            Map<ManaType,Integer> required, int[] genericRef) {
+        if (cost == null || cost.isPaid()) return true;
+        if (cost.isPhyrexian() || cost.getSourceFilter() != null) return false;
+        if (cost instanceof mage.abilities.costs.mana.ManaCostsImpl<?> group) {
+            if (group.containsX()) return false;
+            for (var part : group) {
+                if (!collectSimpleCost(part, required, genericRef)) return false;
+            }
+            return true;
+        }
+        if (cost instanceof mage.abilities.costs.mana.GenericManaCost) {
+            var unpaid = cost.getUnpaid();
+            if (unpaid == null) return false;
+            genericRef[0] += unpaid.manaValue();
+            return true;
+        }
+        if (cost instanceof mage.abilities.costs.mana.ColoredManaCost
+                || cost instanceof mage.abilities.costs.mana.ColorlessManaCost) {
+            var unpaid = cost.getUnpaid();
+            if (unpaid == null) return false;
+            var mana = unpaid.getMana();
+            if (mana == null || mana.getAny() > 0 || mana.getGeneric() > 0) return false;
+            int counted = 0;
+            for (var t : SPENDABLE_MANA) {
+                int amt = mana.get(t);
+                if (amt > 0) {
+                    required.merge(t, amt, Integer::sum);
+                    counted += amt;
+                }
+            }
+            return counted == unpaid.manaValue();
+        }
+        return false;
     }
 
     static Map<String,Object> decision(boolean priority, boolean quiet,
             List<String> kinds, List<String> optionsKey) {
+        return decision(priority, quiet, kinds, optionsKey, null);
+    }
+
+    static Map<String,Object> decision(boolean priority, boolean quiet,
+            List<String> kinds, List<String> optionsKey, Integer autoMana) {
         var watcher = game != null && game.getState() != null
                 ? game.getState().getWatcher(DecisionWatcher.class)
                 : null;
@@ -141,6 +381,7 @@ public final class Bridge {
         out.put("optionsKey", optionsKey);
         out.put("event", watcher != null ? watcher.events : 0);
         out.put("draws", watcher != null ? watcher.draws : 0);
+        if (autoMana != null) out.put("autoMana", autoMana);
         return out;
     }
     // Supervisor-only commitment to hidden zones. Do not put this in a seat view.
@@ -259,6 +500,7 @@ public final class Bridge {
         List<String> optionsKey=new ArrayList<>();
         boolean isPriority=false;
         boolean quiet=false;
+        Integer autoMana=null;
         String msg=clean(e.getMessage());
         switch(e.getQueryType()){
             case ASK -> {
@@ -300,16 +542,17 @@ public final class Bridge {
                                 continue;
                             }
                             UUID srcId=a.getSourceId();
+                            var srcPerm=game.getBattlefield().getPermanent(srcId);
                             String kind;
                             if(a instanceof mage.abilities.PlayLandAbility) kind="land";
                             else if(a instanceof mage.abilities.SpellAbility) kind="cast";
-                            else if(a.isManaActivatedAbility() && isBattlefieldSwamp(p.getId(),srcId)) kind="mana";
+                            else if(a.isManaActivatedAbility() && isRoutineManaAbility(a,srcPerm,game)) kind="mana";
                             else kind="ability";
                             if(!"mana".equals(kind)){
                                 hasNonMana=true;
                                 String key=srcId+":"+Objects.toString(a.getOriginalId(),"");
                                 if(seenKeys.add(key))optionsKey.add(key);
-                            }else if(!seenManaSource.add(srcId)){
+                            }else if(!seenManaSource.add(srcId) && !isRoutineManaSource(srcPerm,game)){
                                 uncertain=true;
                             }
                             Integer idx=sourceIdx.get(srcId);
@@ -319,21 +562,22 @@ public final class Bridge {
                                     kinds.add(kind);
                                 }
                             }else{
-                                // Multiple playable abilities on one source require disambiguation.
-                                uncertain=true;
+                                // Multiple playable abilities on one source require disambiguation
+                                // unless all of them are routine land mana abilities.
+                                if(!"mana".equals(kind) || !"mana".equals(kinds.get(idx))) uncertain=true;
                                 if("mana".equals(kinds.get(idx)) && !"mana".equals(kind))kinds.set(idx,kind);
                             }
                         }
                     }
-                    // XMage groups identical mana sources for shortcuts. Expose each legal Swamp.
-                    if(direct)for(var land:game.getBattlefield().getAllActivePermanents(p.getId()))
-                        if(!land.isTapped() &&
-                           land.getName().equals("Swamp") && !p.getPlayableActivatedAbilities(land,Zone.BATTLEFIELD,game).isEmpty())
+                    // XMage groups identical mana sources for shortcuts. Expose each legal routine land copy.
+                    if(direct && isPriority)for(var land:game.getBattlefield().getAllActivePermanents(p.getId()))
+                        if(!land.isTapped() && isRoutineManaSource(land,game)
+                           && !p.getPlayableActivatedAbilities(land,Zone.BATTLEFIELD,game).isEmpty())
                             if(add(list,land.getId()))kinds.add("mana");
                     if(direct && isPriority){
                         syncUndoWindow(p);
-                        undoableSwamps.removeIf(id -> !canUndoMana(p, id));
-                        for(var id : undoableSwamps){
+                        undoableLands.removeIf(id -> !canUndoMana(p, id));
+                        for(var id : undoableLands){
                             var land = game.getBattlefield().getPermanent(id);
                             if(land != null && land.isTapped()){
                                 list.add(new Answer("Untap "+label(id)+"  · "+id.toString().substring(0,4),
@@ -363,6 +607,8 @@ public final class Bridge {
                 }
                 list.add(new Answer("Cancel payment",false));
                 kinds.add("other");
+                if(e.getQueryType()==PlayerQueryEvent.QueryType.PLAY_MANA)
+                    autoMana=unambiguousManaIndex(p,list);
             }
             case PICK_TARGET -> {
                 if(e.getTargets()!=null)for(UUID id:e.getTargets())add(list,id);
@@ -370,6 +616,7 @@ public final class Bridge {
                     for(Object id:ids)if(id instanceof UUID u)add(list,u);
                 if(e.getCards()!=null&&list.isEmpty())for(UUID id:e.getCards())add(list,id);
                 if(e.getPerms()!=null)for(var perm:e.getPerms())add(list,perm.getId());
+                filterTargetCandidates(p,list);
                 if(!e.isRequired()){
                     // Disfigure is our only targeted spell. Its single mandatory
                     // target cannot be skipped, so declining here cancels casting.
@@ -423,7 +670,7 @@ public final class Bridge {
         prompt.put("links",list.stream().map(a->a.value() instanceof UUID id?id.toString():"").toList());
         sequence++;
         final boolean trackTap = isPriority;
-        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey));
+        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey,autoMana));
         // XMage opens its answer monitor only after the event callback returns.
         Thread.ofPlatform().daemon().start(()->{
             try{
@@ -438,11 +685,11 @@ public final class Bridge {
                     p.setResponseString("untap");
                 }
                 else if(value instanceof UUID id){
-                    if(trackTap && isBattlefieldSwamp(p.getId(),id)){
+                    if(trackTap && undoableLandColor(p.getId(),id)!=null){
                         var perm=game.getBattlefield().getPermanent(id);
                         if(perm!=null && !perm.isTapped()){
                             syncUndoWindow(p);
-                            undoableSwamps.add(id);
+                            undoableLands.add(id);
                         }
                     }
                     p.setResponseUUID(id);
@@ -496,7 +743,7 @@ public final class Bridge {
         players = new Player[seats];
         for(int i=0;i<players.length;i++){
             String name=List.of("Maple","Cedar","Birch","Pine").get(i);
-            players[i]=i<humans?new HumanPlayer(name,RangeOfInfluence.ALL,1):Setup.bot(name);
+            players[i]=i<humans?new SeatPlayer(name,RangeOfInfluence.ALL,1):Setup.bot(name);
             if(i<humans)configure(players[i]);
         }
         game=Setup.create(players,args[1],args[2].equals("quick"));

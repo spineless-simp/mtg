@@ -302,9 +302,16 @@ class Provider:
                             view['plays']=prior_view.get('plays',[])
                     is_bot = views[0]['actor'] >= e['humans']
                     auto_pass=False
+                    auto_mana=None
                     if is_new:
                         auto_pass=priority.arrive(e,views,d) and not state['paused']
                         priority.update_draw(e,views,d,auto_pass)
+                        if not auto_pass and not state['paused'] and 'autoMana' in d:
+                            actor=views[0]['actor']
+                            if 0<=actor<e['humans']:
+                                p=e['plans'][actor]
+                                if not p['full'] and not p['hold']:
+                                    auto_mana=d['autoMana']
                     bot_stack = bool(views[0]['stack']) and views[0]['stack'][0].get('controller', -1) >= e['humans']
                     paced = bool(e.get('pace')) and pace_delay > 0 and (is_bot or (auto_pass and bot_stack))
                     e['views']=views
@@ -313,8 +320,9 @@ class Provider:
                         e['status']='Finished'
                     elif paced:
                         e['status']='Resolving'
-                    elif is_bot or auto_pass:
-                        e['journal'].append({'seat':views[0]['actor'],'sequence':position+1,'index':0})
+                    elif is_bot or auto_pass or auto_mana is not None:
+                        idx=auto_mana if auto_mana is not None else 0
+                        e['journal'].append({'seat':views[0]['actor'],'sequence':position+1,'index':idx})
                         e['status']='Resolving'
                     else:
                         e['status']='Ready'
@@ -333,6 +341,7 @@ class Provider:
                     answer = None
                     while not self.shutdown.wait(0.02):
                         state = read(db, self.room)
+                        cur_delay = float(state.get('botPace', pace_delay))
                         e_cur = state['engine']
                         entries = e_cur['journal']
                         if len(entries) > position and not state['paused']:
@@ -355,7 +364,7 @@ class Provider:
                                     break
                             continue
                         elapsed += 0.02
-                        if elapsed >= pace_delay:
+                        if elapsed >= cur_delay:
                             with db:
                                 db.execute('BEGIN IMMEDIATE')
                                 state = read(db, self.room)

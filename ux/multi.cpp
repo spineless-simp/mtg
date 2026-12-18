@@ -1,6 +1,8 @@
+#include "anim.hpp"
 #include "layout.hpp"
 #include "render.hpp"
 #include "seat.hpp"
+#include <filesystem>
 #include <set>
 using Layout::Rect;
 constexpr unsigned paper = 0xffebca, amber = 0xf7cd82;
@@ -101,8 +103,8 @@ struct TableCopy {
 };
 
 struct Face {
-  int who = -1, slot = 0, num = 0, parent = 0, count = 1;
-  string zone, key, name, meta;
+  int who = -1, slot = 0, num = 0, parent = 0, count = 1, order = 0;
+  string zone, key, id, source, name, meta, stackKind;
   Pose p;
   float w = 0;
   bool hidden = false, sick = false;
@@ -126,8 +128,175 @@ struct Room {
   vector<Face> cards;
   map<string, float> rise;
   vector<string> order;
-  map<string, Pose> anim;
+  Anim::Director director;
+  bool suppressFlights = true;
   bool browsing = false;
+  bool settingsOpen = false;
+  bool historyOpen = false;
+  float historySlide = 0.f; // 0 closed .. 1 open
+  int historyScroll = 0;    // 0 = pinned to latest at bottom
+  int lastSeq = -1;
+  vector<string> fullHistory;
+  struct PhasePill {
+    Rect r;
+    string point, label;
+    bool isStopOnly = false;
+  };
+  vector<PhasePill> phasePills;
+  Rect historyTriggerRect{}, historyCloseRect{};
+  bool paceSynced = false;
+  int botPaceMs = 750;
+  struct SettingBtn {
+    Rect r;
+    int group, value;
+  };
+  vector<SettingBtn> settingButtons;
+  Rect barRect() const { return Layout::centerBar(max(2, n), width); }
+  Rect handRect() const {
+    return Layout::localHand(max(2, n), focus < 0 ? -1 : relative(focus), width);
+  }
+  Rect panelRect() const {
+    return Layout::localPanel(max(2, n), focus < 0 ? -1 : relative(focus), width);
+  }
+  Rect settingsButtonRect() const {
+    Rect bar = barRect();
+    return {bar.x + bar.w - 82.f, bar.y + 7.f, 76.f, 24.f};
+  }
+  Rect historyButtonRect() const {
+    Rect bar = barRect();
+    return {bar.x + bar.w - 166.f, bar.y + 7.f, 78.f, 24.f};
+  }
+  Rect settingsModalRect() const { return {360, 200, 560, 400}; }
+  Rect historyDrawerRect() const {
+    const float w = 390.f;
+    const float right = 640.f + width * .5f;
+    return {right - w * historySlide, 0.f, w, height};
+  }
+  void mergeHistory() {
+    if (!engine || !v().isMember("history")) return;
+    const auto &h = v()["history"];
+    if (!h.isArray() || h.empty()) return;
+    vector<string> incoming;
+    incoming.reserve(h.size());
+    for (const auto &entry : h)
+      incoming.push_back(entry.asString());
+    if (fullHistory.empty()) {
+      fullHistory = std::move(incoming);
+      return;
+    }
+    size_t maxOverlap = min(fullHistory.size(), incoming.size());
+    size_t overlap = 0;
+    for (size_t k = maxOverlap; k > 0; --k) {
+      bool match = true;
+      for (size_t i = 0; i < k; ++i) {
+        if (fullHistory[fullHistory.size() - k + i] != incoming[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        overlap = k;
+        break;
+      }
+    }
+    for (size_t i = overlap; i < incoming.size(); ++i)
+      fullHistory.push_back(std::move(incoming[i]));
+    if (fullHistory.size() > 2000)
+      fullHistory.erase(fullHistory.begin(),
+                        fullHistory.begin() + (fullHistory.size() - 2000));
+  }
+  void sendPlan(const string &mode, const string &point) {
+    if (!engine || stress || !net.ready || !v().isMember("priority")) return;
+    const auto &pr = v()["priority"];
+    J args;
+    args["sequence"] = v()["sequence"];
+    args["context"] = pr["context"];
+    args["planVersion"] = pr["version"];
+    args["mode"] = mode;
+    args["point"] = point;
+    if (net.send("plan", args))
+      cue("place");
+  }
+  void toggleHistory() {
+    historyOpen = !historyOpen;
+    if (historyOpen) {
+      settingsOpen = false;
+      clearSelection();
+      historyScroll = 0;
+    }
+  }
+  string settingsPath() const {
+    if (auto xdg = getenv("XDG_CONFIG_HOME"); xdg && *xdg)
+      return string(xdg) + "/hearth/settings.json";
+    if (auto home = getenv("HOME"); home && *home)
+      return string(home) + "/.config/hearth/settings.json";
+    return "";
+  }
+  void loadSettings() {
+    if (stress) return;
+    string path = settingsPath();
+    if (path.empty()) return;
+    ifstream in(path);
+    if (!in) return;
+    J cfg;
+    if (!(in >> cfg) || !cfg.isObject()) return;
+    if (cfg["animSpeed"].isNumeric())
+      director.speed = clamp(cfg["animSpeed"].asFloat(), 0.5f, 2.5f);
+    if (cfg["motion"].isInt())
+      game.motion = Motion(clamp(cfg["motion"].asInt(), 0, int(Instant)));
+    if (cfg["botPaceMs"].isInt())
+      botPaceMs = clamp(cfg["botPaceMs"].asInt(), 0, 5000);
+    if (cfg["volume"].isInt())
+      game.volume = clamp(cfg["volume"].asInt(), 0, 2);
+  }
+  void saveSettings() const {
+    if (stress) return;
+    string path = settingsPath();
+    if (path.empty()) return;
+    try {
+      std::filesystem::create_directories(
+          std::filesystem::path(path).parent_path());
+      ofstream out(path);
+      if (!out) return;
+      J cfg;
+      cfg["animSpeed"] = director.speed;
+      cfg["motion"] = int(game.motion);
+      cfg["botPaceMs"] = botPaceMs;
+      cfg["volume"] = game.volume;
+      out << cfg;
+    } catch (...) {}
+  }
+  void sendPace() {
+    if (!engine || stress || !net.ready) return;
+    J args;
+    args["ms"] = botPaceMs;
+    if (net.send("pace", args))
+      paceSynced = true;
+  }
+  void applySetting(int group, int value) {
+    static constexpr float kSpeeds[] = {0.5f, 0.75f, 1.f, 1.5f, 2.f};
+    static constexpr int kPaces[] = {0, 200, 750, 1400, 2400};
+    if (group == 0 && value >= 0 && value < 5) {
+      director.speed = kSpeeds[value];
+    } else if (group == 1 && value >= 0 && value < 3) {
+      static constexpr Motion kModes[] = {Natural, Reduced, Instant};
+      game.motion = kModes[value];
+      if (game.motion == Instant) director.clearVisualsOnly();
+    } else if (group == 2 && value >= 0 && value < 5) {
+      botPaceMs = kPaces[value];
+      sendPace();
+    } else if (group == 3 && value >= 0 && value < 3) {
+      game.volume = value;
+    } else if (group == 4) {
+      settingsOpen = false;
+      return;
+    }
+    saveSettings();
+  }
+  void toggleSettings() {
+    settingsOpen = !settingsOpen;
+    if (settingsOpen) clearSelection();
+  }
   vector<Rect> buttons;
   vector<int> optionIds;
   const J &v() const { return net.view; }
@@ -153,6 +322,8 @@ struct Room {
     string id = identity(obj);
     bool down = obj.isObject() && obj["down"].asBool();
     f.hidden = id.empty() || id == "0" || down;
+    if (!f.hidden)
+      f.id = id;
     f.key = to_string(seat) + "/" + zone + "/" +
             (f.hidden ? "back-" + to_string(idx) : id);
     if (!engine) {
@@ -162,21 +333,39 @@ struct Room {
     }
     if (!f.hidden && engine) {
       f.name = obj["name"].asString();
-      f.slot = names.get(f.name, 0).asInt();
+      string lookup = f.name;
+      if (zone == "stack") {
+        if (auto dot = lookup.find(" · "); dot != string::npos)
+          lookup.erase(dot);
+        if (obj.isMember("controller"))
+          f.who = obj["controller"].asInt();
+        f.source = obj["source"].asString();
+        f.stackKind = obj["kind"].asString();
+      }
+      f.slot = names.get(lookup, 0).asInt();
       f.power = obj["pt"].asString();
       f.sick = zone == "board" && obj["sick"].asBool() &&
                Layout::isCreature(obj["type"].asString());
       auto keys = obj["counters"].getMemberNames();
       if (!keys.empty())
         f.counter = obj["counters"][keys.front()].asString();
-      f.meta = f.power;
-      if (obj["damage"].asInt())
-        f.meta += "  Damage " + obj["damage"].asString();
-      if (f.sick)
-        f.meta += "  Summoning sickness";
-      if (obj["token"].asBool())
-        f.meta += "  Token";
-      f.meta += "  " + counters(obj["counters"]);
+      if (zone == "stack") {
+        f.meta = f.stackKind == "ability" ? "Ability" : "Spell";
+        string tgt;
+        for (auto &t : obj["targets"])
+          tgt += (tgt.empty() ? "" : ", ") + t.asString();
+        if (!tgt.empty())
+          f.meta += "  ·  " + tgt;
+      } else {
+        f.meta = f.power;
+        if (obj["damage"].asInt())
+          f.meta += "  Damage " + obj["damage"].asString();
+        if (f.sick)
+          f.meta += "  Summoning sickness";
+        if (obj["token"].asBool())
+          f.meta += "  Token";
+        f.meta += "  " + counters(obj["counters"]);
+      }
     } else if (!engine && obj.isObject() && obj["count"].asInt())
       f.meta = "Counters " + obj["count"].asString();
     return f;
@@ -192,7 +381,8 @@ struct Room {
     expanded = false;
     zoneSeat = zoneIndex = -1;
     clearSelection();
-    anim.clear();
+    director.clearVisualsOnly();
+    suppressFlights = true;
     dirty = true;
   }
   void sync() {
@@ -203,8 +393,14 @@ struct Room {
     int total = v()["seats"].size();
     if (!net.ready || total != n || was != engine) {
       focusOn(-1);
+      director.reset();
       order.clear();
       rise.clear();
+      fullHistory.clear();
+      historyOpen = false;
+      historyScroll = 0;
+      lastSeq = -1;
+      paceSynced = false;
     }
     n = total;
     if (!net.ready || n < 2 || n > 4) {
@@ -212,6 +408,15 @@ struct Room {
       cards.clear();
       return;
     }
+    int seq = v()["sequence"].asInt();
+    if (engine && lastSeq >= 0 && seq < lastSeq) {
+      fullHistory.clear();
+      historyScroll = 0;
+    }
+    lastSeq = seq;
+    mergeHistory();
+    if (engine && !paceSynced)
+      sendPace();
     // Revalidate inspecting an unchanged object, never keep a stale drag.
     pressed.clear();
     grab = false;
@@ -222,12 +427,36 @@ struct Room {
     if (net.warning.size())
       submitted = -1;
   }
+  static float oppHandW(const Layout::Rect &board) {
+    return clamp(board.w * .14f, 34.f, 44.f);
+  }
+  static Pose oppHandAnchor(const Layout::Seat &s) {
+    float hw = oppHandW(s.board);
+    float hh = hw * 1.393f;
+    // Tuck ~3/4 behind the header bar; ~1/4 peeks out at top of playmat.
+    return {s.board.cx(), s.header.y + s.header.h - hh * .22f, 0.f};
+  }
+  void drawOpponentHand(int who, const Layout::Seat &s) {
+    int total = player(who)["hand"].asInt();
+    if (total <= 0) return;
+    int shown = min(12, total);
+    float hw = oppHandW(s.board);
+    float hh = hw * 1.393f;
+    float baseY = s.header.y + s.header.h - hh * .22f;
+    float step = shown > 1 ? min(18.f, max(6.f, (s.board.w - hw - 28.f) / float(shown - 1))) : 0.f;
+    for (int j = 0; j < shown; ++j) {
+      float delta = j - (shown - 1) * .5f;
+      // Gentle fan peeking out beneath the header bar.
+      card(0, {s.board.cx() + delta * step, baseY + abs(delta) * .45f, delta * 3.f},
+           hw, 1.5f, 0, 0, true);
+    }
+  }
   void rebuild() {
     if (!dirty || n < 2 || n > 4)
       return;
     dirty = false;
     cards.clear();
-    region = Layout::seats(n, focus < 0 ? -1 : relative(focus), width);
+    region = Layout::tableSeats(n, focus < 0 ? -1 : relative(focus), width);
     for (int rel = 0; rel < n; rel++) {
       auto &area = region[rel];
       if (!area.area.w)
@@ -317,13 +546,73 @@ struct Room {
                find(order.begin(), order.end(), b.key);
       });
     }
-    float gap = min(spread, 780.f / max(1, int(hand.size()) - 1));
+    const Rect hr = handRect();
+    const float maxSpan = max(40.f, hr.h - 166.f);
+    float gap = hand.size() > 1
+                    ? min(spread * .62f, maxSpan / float(int(hand.size()) - 1))
+                    : 0.f;
     for (int i = 0; i < int(hand.size()); i++) {
-      float dx = (i - (int(hand.size()) - 1) * .5f) * gap;
+      float dy = (i - (int(hand.size()) - 1) * .5f) * gap;
       Face f = hand[i];
-      f.w = 110;
-      f.p = {482 + dx, 696 + dx * dx * .000067f, dx * .024f};
+      f.w = 112.f;
+      f.p = {hr.cx(), hr.cy() + dy, 0.f};
       cards.push_back(f);
+    }
+    if (engine && !stress && zoneSeat < 0) {
+      auto &stack = v()["stack"];
+      const int total = int(stack.size());
+      // Group pending objects by controller seat so each player's spells/abilities
+      // appear and animate strictly inside their own playmat.
+      map<int, vector<int>> bySeat;
+      for (int i = 0; i < total; ++i) {
+        auto &obj = stack[i];
+        int who = obj.isObject() && obj.isMember("controller")
+                      ? obj["controller"].asInt()
+                      : -1;
+        int rel = who >= 0 && who < n ? relative(who) : -1;
+        int bucket = rel >= 0 && region[rel].board.w > 0 ? who : -1;
+        bySeat[bucket].push_back(i);
+      }
+      for (auto &[bucket, indices] : bySeat) {
+        const int count = int(indices.size());
+        Rect mat = bucket >= 0 ? region[relative(bucket)].board
+                               : (focus >= 0
+                                      ? Rect{520, 180, 240, 240}
+                                      : Rect{region[0].board.x +
+                                                 max(0.f, region[0].board.w - 172.f),
+                                             region[0].board.y + 20.f, 156.f,
+                                             min(210.f, region[0].board.h - 40.f)});
+        float maxW = bucket == net.me ? min(96.f, mat.h * .45f)
+                                      : clamp(mat.w * .33f, 64.f, 92.f);
+        if (mat.h < 220)
+          maxW = min(maxW, (mat.h - 46.f) / 1.393f);
+        const float step =
+            count > 1
+                ? min(maxW * .78f,
+                      max(0.f, (mat.w - maxW - 18.f) / float(count - 1)))
+                : 0.f;
+        const float cy = mat.cy() - 2.f;
+        // Push oldest (highest index) first so the lowest order in each seat
+        // draws frontmost and hit-tests first.
+        for (int k = count - 1; k >= 0; --k) {
+          const int i = indices[k];
+          auto &obj = stack[i];
+          int who = obj.isObject() && obj.isMember("controller")
+                        ? obj["controller"].asInt()
+                        : -1;
+          Face f = item(who, "stack", obj, i);
+          f.order = i;
+          f.w = i == 0 ? maxW : max(58.f, maxW * .92f);
+          float x = mat.cx() + (k - (count - 1) * .5f) * step;
+          float pad = f.w * .5f + 6.f;
+          x = clamp(x, mat.x + pad, mat.x + mat.w - pad);
+          float y = cy + (i == 0 ? -3.f : 2.f);
+          float yPad = f.w * .697f + 16.f;
+          y = clamp(y, mat.y + yPad, mat.y + mat.h - yPad);
+          f.p = {x, y, 0.f};
+          cards.push_back(f);
+        }
+      }
     }
     set<string> active;
     for (auto &f : cards)
@@ -331,7 +620,41 @@ struct Room {
     if (!active.contains(peek))
       peek.clear();
     erase_if(rise, [&](auto &kv) { return !active.contains(kv.first); });
-    erase_if(anim, [&](auto &kv) { return !active.contains(kv.first); });
+    if (n >= 2 && n <= 4) {
+      vector<int> handCounts(n, 0), deckCounts(n, 0);
+      vector<Pose> handAnchors(n, {640, 400, 0}), deckAnchors(n, {640, 400, 0}),
+          graveAnchors(n, {640, 400, 0}), exileAnchors(n, {640, 400, 0});
+      for (int rel = 0; rel < n; ++rel) {
+        int who = absSeat(rel);
+        auto &owner = player(who);
+        auto &area = region[rel];
+        handCounts[who] = engine ? owner["hand"].asInt()
+                                 : (who == net.me ? int(v()["hand"].size())
+                                                  : owner["hand"].asInt());
+        deckCounts[who] = owner["deck"].asInt();
+        if (area.area.w) {
+          handAnchors[who] =
+              rel == 0 ? Pose{hr.cx(), hr.cy(), 0.f} : oppHandAnchor(area);
+          auto deckBox = Layout::zone(area, 1);
+          auto graveBox = Layout::zone(area, 2);
+          auto exileBox = Layout::zone(area, 3);
+          deckAnchors[who] = {deckBox.cx(), deckBox.cy() - 8.f, 0.f};
+          graveAnchors[who] = {graveBox.cx(), graveBox.cy() - 8.f, 0.f};
+          exileAnchors[who] = {exileBox.cx(), exileBox.cy() - 8.f, 0.f};
+        }
+      }
+      vector<Anim::SnapshotCard> snap;
+      snap.reserve(cards.size());
+      for (const auto &f : cards) {
+        snap.push_back({f.key, f.id, f.source, f.zone, f.name, f.who, f.slot,
+                        f.hidden, abs(f.p.a) > 45.f, f.p, f.w});
+      }
+      director.recordTurn(turn(), game.motion);
+      director.reconcile(snap, handCounts, deckCounts, handAnchors, deckAnchors,
+                         graveAnchors, exileAnchors, game.motion,
+                         !stress && zoneSeat < 0 && !suppressFlights);
+      suppressFlights = false;
+    }
   }
   const Face *byKey(const string &key) const {
     if (key.empty())
@@ -343,10 +666,8 @@ struct Room {
   }
   const Face *under() const {
     for (auto i = cards.rbegin(); i != cards.rend(); ++i) {
-      auto a = anim.find(i->key);
-      auto pose = a == anim.end() ? i->p : a->second;
-      // Project against the animated, unlifted footprint, including tap
-      // rotation.
+      // Hit-test the confirmed logical footprint so animations never delay input.
+      auto pose = i->p;
       float r = pose.a * .017453293f, u = mx - pose.x, v = my - pose.y;
       if (i->zone != "hand")
         v /= .943f;
@@ -358,6 +679,7 @@ struct Room {
   }
   void header(int who, const Layout::Seat &s) {
     auto b = s.header;
+    auto a = s.area;
     auto &owner = player(who);
     auto color = colors[who];
     bool active = turn() == who;
@@ -365,28 +687,64 @@ struct Room {
                     v()["priority"]["open"].asBool();
     bool hover = b.has(mx, my);
     float x = b.x, y = b.cy();
-    quad(12, {b.cx(), y}, b.w * 1.6f, 68, 0, 0, 0x060707, hover ? .9 : .72);
-    line(b.cx(), b.y + b.h - 1, b.w - 6, 1, color, active ? .96 : .46);
-    if (active || hover)
-      quad(12, {x + 65, y}, 216, 57, 0, 0, color, .22);
+    const bool pulseOn = active && game.motion < Reduced;
+    const float breath = pulseOn ? (.5f + .5f * sinf(timeNow * 3.1f)) : .5f;
+    const float turnSweep = active ? director.turnPulse : 0.f;
+    if (active) {
+      // Solid dark backing so opponent hand backs tuck cleanly behind header bar.
+      quad(11, {b.cx(), y}, b.w - 2, b.h - 2, 0, 0, 0x0d0e0c, .97f);
+      // Full glowing frame around the active player's entire seat region.
+      const float railA = min(1.f, .62f + .26f * breath + .25f * turnSweep);
+      line(a.cx(), a.y + 1, a.w, 3, color, railA);
+      line(a.cx(), a.y + a.h - 1, a.w, 3, color, railA);
+      line(a.x + 1, a.cy(), 3, a.h, color, railA);
+      line(a.x + a.w - 1, a.cy(), 3, a.h, color, railA);
+      quad(12, {b.cx(), y}, b.w * 1.45f, 84, 0, 0, color,
+           .24f + .10f * breath + .24f * turnSweep);
+      if (turnSweep > 0.01f) {
+        float sx = b.x + (1.f - turnSweep) * b.w;
+        quad(12, {sx, y}, 180, 62, 0, 0, 0xffffff, turnSweep * .28f);
+      }
+      quad(11, {b.cx(), y}, b.w - 2, b.h - 2, 0, 0, color,
+           .14f + .06f * breath + .16f * turnSweep);
+      line(b.cx(), b.y + b.h - 1, b.w - 2, 2.5f, color, 1.f);
+    } else {
+      quad(11, {b.cx(), y}, b.w - 2, b.h - 2, 0, 0, 0x0b0b09, .96f);
+      quad(12, {b.cx(), y}, b.w * 1.6f, 68, 0, 0, 0x060707, hover ? .88 : .76);
+      line(b.cx(), b.y + b.h - 1, b.w - 6, 1, color, .35);
+      if (hover)
+        quad(12, {x + 65, y}, 216, 57, 0, 0, color, .22);
+    }
     quad(5, {x + 22, y}, 46, 46, 2, 0, 0xffffff, 1, -.339f);
     const bool beforeDeal = engine && v()["phase"] == "Starting game" &&
                             owner["life"] == 0 && owner["hand"] == 0;
     badge(x + 22, y, beforeDeal ? "—" : owner["life"].asString(), color, 18);
     title(owner["name"].asString() + (who == net.me ? "  ·  You" : ""), x + 97,
-          y, 19, 104, hover ? 0xffffff : color);
-    title("Hand " + owner["hand"].asString(), x + 185, y, 15, 62, paper, false);
+          y, 19, 104, active || hover ? 0xffffff : color);
+    title("Hand " + owner["hand"].asString(), x + 185, y, 15, 62,
+          active ? 0xffffff : paper, false);
     string pool = engine ? counters(owner["mana"])
                          : "Tokens " + owner["tokens"].asString();
     if (pool.empty())
       pool = "Mana 0";
-    title(pool, x + 259, y, 15, 73, 0xe3d6bd, false);
+    title(pool, x + 259, y, 15, 73, active ? paper : 0xd5c9b0, false);
     string mark = owner["lost"].asBool() ? "Out"
-                  : active && priority   ? "Playing"
-                  : active               ? "Turn"
-                  : priority             ? "Can respond"
+                  : active && priority && who == net.me ? "YOUR TURN"
+                  : active && priority   ? "PLAYING"
+                  : active && who == net.me ? "YOUR TURN"
+                  : active               ? "TURN"
+                  : priority             ? "RESPOND"
                                          : "";
-    title(mark, x + b.w - 53, y, 16, 102, amber);
+    if (!mark.empty()) {
+      float pw = min(102.f, max(66.f, b.w * .24f));
+      float px = x + b.w - pw * .5f - 8;
+      unsigned pillCol = owner["lost"].asBool() ? 0x998877
+                         : active               ? color
+                                                : amber;
+      line(px, y, pw + 2, 23, pillCol, active ? .96f : .82f);
+      line(px, y, pw - 1, 19, 0x10110f, .96f);
+      title(mark, px, y, 13, pw - 8, pillCol, false);
+    }
     if (b.w > 550) {
       string status = counters(owner["counters"]);
       if (engine)
@@ -449,28 +807,52 @@ struct Room {
     if (grab && pressed == f.key)
       return;
     bool hand = f.zone == "hand";
-    Pose p = f.p;
-    float w = f.w;
-    auto [it, created] = anim.try_emplace(f.key, p);
-    auto &live = it->second;
-    float t = game.motion >= Reduced ? 1 : 1 - expf(-dt * 23);
-    live = {lerp(live.x, p.x, t), lerp(live.y, p.y, t), lerp(live.a, p.a, t)};
-    p = live;
+    auto [it, created] = director.tweens.try_emplace(f.key);
+    auto &tw = it->second;
+    if (created)
+      tw.start(f.p, f.w, f.p, f.w, 0.f);
+    float lift = tw.advance(dt * clamp(director.speed, 0.25f, 4.f),
+                            game.motion == Instant);
+    Pose p = tw.cur;
+    float w = tw.curW;
     if (hand) {
-      p.y -= 79 * k;
-      w += 93 * k;
+      p.x += 76 * k;
+      w += 78 * k;
       p.a *= 1 - k;
+    } else if (f.zone == "stack") {
+      p.y -= 8 * k;
+      w += 10 * k;
     } else {
       p.y -= 2 * k;
       w += 2 * k;
     }
     w /= 1 + (p.y - 400) * .00018f;
+    if (tw.flash > 0.02f && (f.zone == "board" || f.zone == "stack")) {
+      unsigned accent = f.who >= 0 && f.who < 4 ? colors[f.who] : amber;
+      bool side = abs(p.a) > 45.f;
+      quad(12, p, w * (side ? 1.8f : 1.45f), w * (side ? 1.45f : 1.8f), 0, 0,
+           accent, tw.flash * .44f);
+    }
     if (f.slot || f.hidden)
-      card(f.slot, p, w, 3 + k * 19, hand ? -.337f : 0, 0, true,
+      card(f.slot, p, w, 3 + lift + k * 19, hand ? -.337f : 0, 0, true,
            f.zone == "board" && f.sick && !f.hidden);
     else {
-      quad(4, p, w, w * 1.39, 1, 0, 0x2e302c);
+      quad(4, p, w, w * 1.39, 1 + lift, 0, 0x2e302c);
       title(f.name, p.x, p.y, 14, w - 5);
+    }
+    if (f.zone == "stack") {
+      unsigned accent = f.who >= 0 && f.who < 4 ? colors[f.who] : amber;
+      string caster = f.who >= 0 && f.who < n
+                          ? player(f.who)["name"].asString()
+                          : (f.hidden ? "Hidden" : "Pending");
+      float ly = p.y + w * .697f + 13;
+      line(p.x, ly, w + 8, 20, 0x10100e, .94);
+      line(p.x, ly + 10, w + 8, 2, accent, f.order == 0 ? .95 : .6);
+      title(caster, p.x, ly, 13, w + 2, accent, false);
+      if (v()["stack"].size() > 1)
+        badge(p.x + w * .38f, p.y - w * .56f, to_string(f.order + 1),
+              f.order == 0 ? amber : accent, 12);
+      return;
     }
     if (f.count > 1)
       badge(p.x - w * .29, p.y - w * (f.counter.empty() ? .43f : .04f),
@@ -497,42 +879,48 @@ struct Room {
   void panel() {
     buttons.clear();
     optionIds.clear();
-    float x = 1119;
-    quad(12, {x, 692}, 602, 390, 0, 0, 0x090909, .94);
+    const Rect pr = panelRect();
+    const float x = pr.cx();
+    const float bw = pr.w - 16.f;
+    quad(12, {x, pr.cy()}, pr.w * 1.15f, pr.h * 1.15f, 0, 0, 0x090909, .95f);
+    line(x, pr.y, pr.w - 4.f, 1.5f, amber, .55f);
+    line(pr.x, pr.cy(), 1.f, pr.h - 4.f, amber, .28f);
     if (!net.warning.empty())
-      title(net.warning, x, 588, 16, 290, 0xffb697);
+      title(net.warning, x, pr.y + 16, 13, bw, 0xffb697, false);
     TableCopy copy(v(), net.me);
     string phase = engine ? copy.phase() : "Free table";
     if (phase.empty())
       phase = "Commander";
     if (turn() >= 0)
-      phase = (turn() == net.me ? "Your turn" : player(turn())["name"].asString() + "’s turn") +
+      phase = (turn() == net.me ? "Your turn"
+                                : player(turn())["name"].asString() + "’s turn") +
               "  ·  " + phase;
-    title(phase, x, 612, 19, 290, amber);
+    title(phase, x, pr.y + 24, 16, bw, amber);
     auto &p = v()["prompt"];
     auto &opts = p["options"];
     if (stress || focus >= 0 || zoneSeat >= 0) {
       title(zoneSeat >= 0 ? "Esc   Return"
             : focus >= 0  ? "Esc   All players"
                           : "Crowded table",
-            x, 656, 20, 265);
+            x, pr.y + 68, 17, bw);
       title(focus >= 0 ? (expanded ? "E   Group similar" : "E   Expand groups")
                        : "Click a seat to focus",
-            x, 690, 17, 265, paper, false);
-      title("Right-click to inspect", x, 724, 16, 260, 0xc5b599, false);
+            x, pr.y + 102, 15, bw, paper, false);
+      title("Right-click to inspect", x, pr.y + 134, 14, bw, 0xc5b599, false);
       if (stress)
-        title("Grayscale   ·   Summoning sickness", x, 759, 14, 265, paper,
+        title("Grayscale  ·  Summoning sickness", x, pr.y + 166, 13, bw, paper,
               false);
       return;
     }
     if (!engine) {
-      title("Draw    D       Pass    Space", x, 661, 18, 260);
-      title("F   Flip      G   Graveyard", x, 698, 16, 260);
-      title("Life   + / −       C   Counter", x, 735, 16, 260);
+      title("Draw   D     Pass   Space", x, pr.y + 72, 15, bw);
+      title("F  Flip     G  Graveyard", x, pr.y + 108, 14, bw);
+      title("Life  + / −    C  Counter", x, pr.y + 144, 14, bw);
       return;
     }
     if (net.warning.empty() && !v()["stack"].empty())
-      title("Pending   ·   " + v()["stack"][0]["name"].asString(), x, 590, 16, 280);
+      title("Pending  ·  " + v()["stack"][0]["name"].asString(), x, pr.y + 44,
+            13, bw, paper, false);
     if (opts.empty()) {
       string msg =
           v()["engine"] == "Finished" ? v()["result"].asString()
@@ -540,20 +928,26 @@ struct Room {
           : v()["actor"].asInt() >= 0
               ? player(v()["actor"].asInt())["name"].asString() + " is deciding"
               : v()["engine"].asString();
-      title(msg, x, 683, 19, 284);
+      title(msg, x, pr.cy() + 8, 17, bw);
       return;
     }
-    title(copy.question(), x, 638, 16, 285, paper, false);
+    title(copy.question(), x, pr.y + 48, 14, bw, paper, false);
     int visible = copy.visibleCount(browsing);
     if (copy.passing && !browsing) {
-      Rect button{x - 120, 672, 240, 48};
+      Rect button{x - (bw * .46f), pr.y + 82, bw * .92f, 48};
       buttons.push_back(button);
       optionIds.push_back(0);
       bool over = button.has(mx, my);
-      quad(12, {x, button.cy()}, 370, 80, 0, 0, 0xb98744, over ? .68 : .34);
-      line(x, button.y, 228, 1, amber, over ? .95 : .55);
-      line(x, button.y + button.h, 228, 1, amber, over ? .95 : .55);
-      title(copy.next(), x, button.cy(), 23, 218, over ? 0xffffff : paper);
+      quad(12, {x, button.cy()}, button.w * 1.35f, 76, 0, 0, 0xb98744,
+           over ? .68 : .34);
+      line(x, button.y, button.w, 1, amber, over ? .95 : .55);
+      line(x, button.y + button.h, button.w, 1, amber, over ? .95 : .55);
+      title(copy.next(), x, button.cy(), 21, button.w - 14,
+            over ? 0xffffff : paper);
+      if (v()["priority"]["go"].isString() &&
+          !v()["priority"]["go"].asString().empty())
+        title("Skipping to " + v()["priority"]["go"].asString(), x,
+              button.y + button.h + 22, 12, bw, amber, false);
       return;
     }
     int pages = (visible + 3) / 4;
@@ -562,16 +956,16 @@ struct Room {
       int index = page * 4 + j;
       if (index >= visible)
         break;
-      float y = 665 + 30 * j;
-      Rect r{x - 140, y - 14, 280, 28};
+      float y = pr.y + 74 + 29 * j;
+      Rect r{pr.x + 8, y - 13, pr.w - 16, 26};
       buttons.push_back(r);
       optionIds.push_back(index);
       bool over = r.has(mx, my);
       if (over)
-        quad(12, {x, y}, 390, 52, 0, 0, 0xb98744, .46);
-      line(x, y + 14, 252, 1, 0xb68d56, .46);
-      badge(x - 119, y, to_string(j + 1), over ? paper : amber, 11);
-      title(copy.action(index), x + 5, y, 18, 223,
+        quad(12, {x, y}, r.w * 1.25f, 46, 0, 0, 0xb98744, .46);
+      line(x, y + 13, r.w - 8, 1, 0xb68d56, .46);
+      badge(r.x + 14, y, to_string(j + 1), over ? paper : amber, 10);
+      title(copy.action(index), x + 10, y, 16, r.w - 34,
             over ? 0xffffff : paper);
       if (over && index < int(p["links"].size()) &&
           !p["links"][index].asString().empty()) {
@@ -584,8 +978,229 @@ struct Room {
       }
     }
     if (pages > 1)
-      title("Wheel   " + to_string(page + 1) + " / " + to_string(pages), x, 785,
-            14, 260, amber, false);
+      title("Wheel  " + to_string(page + 1) + " / " + to_string(pages), x,
+            pr.y + pr.h - 14, 13, bw, amber, false);
+  }
+  void drawCenterBar() {
+    phasePills.clear();
+    const Rect bar = barRect();
+    const int activeWho = turn();
+    const unsigned accent = activeWho >= 0 && activeWho < 4 ? colors[activeWho] : amber;
+    const bool showBar = focus < 0 && zoneSeat < 0;
+    if (showBar) {
+      quad(11, {bar.cx(), bar.cy()}, bar.w, bar.h, 0, 0, 0x0c0b09, .96f);
+      line(bar.cx(), bar.y, bar.w, 1.5f, accent, .65f);
+      line(bar.cx(), bar.y + bar.h, bar.w, 1.5f, accent, .65f);
+
+      // Left section: clickable live action ticker -> opens slide-out history drawer.
+      const Rect histBtn = historyButtonRect();
+      const float tickerW = min(340.f, max(200.f, bar.w * .27f));
+      historyTriggerRect = {bar.x + 4.f, bar.y + 3.f, tickerW, bar.h - 6.f};
+      bool overHist = historyTriggerRect.has(mx, my) || historyOpen;
+      if (overHist)
+        quad(11, {historyTriggerRect.cx(), historyTriggerRect.cy()},
+             historyTriggerRect.w, historyTriggerRect.h, 0, 0, amber, .16f);
+      string latest = "Game started";
+      if (!fullHistory.empty())
+        latest = fullHistory.back();
+      else if (!engine)
+        latest = "Free table";
+      else if (!v()["stack"].empty())
+        latest = "Pending · " + v()["stack"][0]["name"].asString();
+      title(latest, historyTriggerRect.x + tickerW * .5f, bar.cy(), 13,
+            tickerW - 14.f, overHist ? 0xffffff : paper, false);
+
+      // Center section: active-player badge + clickable phase-jump pills.
+      static const pair<const char *, const char *> kPhases[] = {
+          {"upkeep", "Upk"},   {"draw", "Draw"},      {"main1", "M1"},
+          {"combat", "Cbt"},   {"attackers", "Atk"},  {"blockers", "Blk"},
+          {"damage", "Dmg"},   {"main2", "M2"},       {"end", "End"},
+          {"turn", "Pass"}};
+      const auto &pr = v()["priority"];
+      const string curPt = engine ? pr["point"].asString() : "";
+      const string goPt = engine ? pr["go"].asString() : "";
+      int curIdx = -1;
+      for (int i = 0; i < 10; ++i)
+        if (curPt == kPhases[i].first) curIdx = i;
+      set<string> stops;
+      if (engine && pr["stops"].isArray())
+        for (const auto &st : pr["stops"]) stops.insert(st.asString());
+
+      const float rightLimit = histBtn.x - 10.f;
+      const float leftLimit = historyTriggerRect.x + historyTriggerRect.w + 10.f;
+      const float avail = max(240.f, rightLimit - leftLimit);
+      const float nameW = min(92.f, avail * .16f);
+      const float nx = leftLimit + nameW * .5f;
+      string whoLabel = activeWho >= 0 && activeWho < n
+                            ? (activeWho == net.me ? "You"
+                                                   : player(activeWho)["name"].asString())
+                            : "—";
+      line(nx, bar.cy(), nameW, 24.f, accent, .95f);
+      line(nx, bar.cy(), nameW - 2.f, 22.f, 0x12110e, .96f);
+      title(whoLabel, nx, bar.cy(), 13, nameW - 8.f, accent, false);
+
+      const float pxStart = leftLimit + nameW + 8.f;
+      const float pillsW = max(120.f, rightLimit - pxStart);
+      const float gap = 3.f;
+      const float pw = (pillsW - gap * 9.f) / 10.f;
+      const bool stackEmpty = !engine || v()["stack"].empty();
+      const bool fullCtrl = engine && pr["full"].asBool();
+      for (int i = 0; i < 10; ++i) {
+        Rect r{pxStart + i * (pw + gap), bar.y + 6.f, pw, bar.h - 12.f};
+        string pt = kPhases[i].first;
+        phasePills.push_back({r, pt, kPhases[i].second, false});
+        bool isCur = i == curIdx;
+        bool isGo = !goPt.empty() && pt == goPt;
+        bool hasStop = stops.contains(pt);
+        bool ahead = engine && curIdx >= 0 && i > curIdx && stackEmpty && !fullCtrl;
+        bool over = r.has(mx, my);
+        unsigned borderCol = isCur ? accent
+                             : isGo ? amber
+                             : (over && ahead) ? amber
+                                               : 0x5c5040;
+        float borderA = isCur || isGo ? 1.f : (over && ahead ? .95f : (ahead ? .55f : .28f));
+        unsigned fillCol = isCur ? 0x2e261b
+                           : isGo ? 0x3b2c15
+                           : (over && ahead) ? 0x241f17
+                                             : 0x12110e;
+        line(r.cx(), r.cy(), r.w + 1.f, r.h + 1.f, borderCol, borderA);
+        line(r.cx(), r.cy(), r.w - 1.f, r.h - 1.f, fillCol, .98f);
+        unsigned textCol = isCur ? 0xffffff
+                           : isGo ? amber
+                           : ahead ? paper
+                                   : 0x7d7160;
+        title(kPhases[i].second, r.cx(), r.cy() - (hasStop ? 2.f : 0.f), 11.5f,
+              r.w - 4.f, textCol, false);
+        if (hasStop)
+          disk(r.cx(), r.y + r.h - 4.f, 2.2f, amber);
+      }
+
+      // Log button in right end of bar.
+      bool overLog = histBtn.has(mx, my) || historyOpen;
+      line(histBtn.cx(), histBtn.cy(), histBtn.w + 2, histBtn.h + 2, amber,
+           overLog ? .95f : .5f);
+      line(histBtn.cx(), histBtn.cy(), histBtn.w, histBtn.h,
+           overLog ? 0x2a2319 : 0x11110f, .96f);
+      string logLabel = "Log · " + to_string(fullHistory.size());
+      title(logLabel, histBtn.cx(), histBtn.cy(), 12, histBtn.w - 6,
+            overLog ? 0xffffff : amber, false);
+    }
+    drawSettingsButton();
+  }
+  void drawHistoryDrawer() {
+    historyCloseRect = {};
+    if (historySlide <= 0.01f) return;
+    const Rect d = historyDrawerRect();
+    // Soft left drop shadow so the slide-out drawer floats cleanly above everything.
+    quad(12, {d.x - 10.f, d.cy()}, 48.f, d.h * 1.1f, 0, 0, 0x030303,
+         .65f * historySlide);
+    line(d.cx(), d.cy(), d.w, d.h, 0x11100d, .97f);
+    line(d.x, d.cy(), 2.f, d.h, amber, .85f);
+    title("Game History", d.x + 120.f, 28.f, 20.f, 210.f, amber);
+    title(to_string(fullHistory.size()) + " events", d.x + 258.f, 28.f, 12.f,
+          76.f, 0xc8b89b, false);
+    historyCloseRect = {d.x + d.w - 42.f, 14.f, 28.f, 28.f};
+    bool overX = historyCloseRect.has(mx, my);
+    line(historyCloseRect.cx(), historyCloseRect.cy(), 28, 28, amber,
+         overX ? 1.f : .55f);
+    line(historyCloseRect.cx(), historyCloseRect.cy(), 26, 26,
+         overX ? 0x332818 : 0x181511, .98f);
+    title("×", historyCloseRect.cx(), historyCloseRect.cy(), 18, 20,
+          overX ? 0xffffff : amber, false);
+    line(d.cx(), 52.f, d.w - 28.f, 1.f, amber, .4f);
+    const float rowH = 22.f;
+    const float listTop = 64.f;
+    const float listBot = d.h - 32.f;
+    const int cap = max(1, int((listBot - listTop) / rowH));
+    const int total = int(fullHistory.size());
+    const int maxScroll = max(0, total - cap);
+    historyScroll = clamp(historyScroll, 0, maxScroll);
+    if (total == 0) {
+      title("No events yet", d.cx(), d.cy(), 15, 220, 0xb5a68c, false);
+    } else {
+      const int end = total - historyScroll;
+      const int start = max(0, end - cap);
+      for (int i = start; i < end; ++i) {
+        float y = listTop + (i - start) * rowH + rowH * .5f;
+        bool latest = (i == total - 1);
+        if (latest)
+          line(d.cx(), y, d.w - 20.f, rowH - 2.f, amber, .14f);
+        else if ((i % 2) == 0)
+          line(d.cx(), y, d.w - 20.f, rowH - 2.f, 0x1c1a15, .45f);
+        title(fullHistory[i], d.x + d.w * .5f, y, 12.f, d.w - 30.f,
+              latest ? 0xffffff : paper, false);
+      }
+    }
+    line(d.cx(), d.h - 24.f, d.w - 28.f, 1.f, amber, .25f);
+    title(historyScroll > 0 ? "Scroll down for latest  ·  H / Esc closes"
+                            : "Live updates  ·  Wheel scrolls  ·  H / Esc closes",
+          d.cx(), d.h - 12.f, 11.f, d.w - 24.f, 0xb8a88d, false);
+  }
+  void drawSettingsButton() {
+    auto b = settingsButtonRect();
+    bool over = b.has(mx, my) || settingsOpen;
+    line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? .95f : .5f);
+    line(b.cx(), b.cy(), b.w, b.h, over ? 0x2a2319 : 0x11110f, .96f);
+    title("Settings", b.cx(), b.cy(), 13, b.w - 8, over ? 0xffffff : amber,
+          false);
+  }
+  void drawSettingsModal() {
+    settingButtons.clear();
+    if (!settingsOpen) return;
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x050504, .72f);
+    Rect m = settingsModalRect();
+    line(m.cx(), m.cy(), m.w + 4, m.h + 4, amber, .85f);
+    line(m.cx(), m.cy(), m.w, m.h, 0x13110e, .97f);
+    title("Settings", m.cx(), m.y + 34, 24, 300, amber);
+    line(m.cx(), m.y + 56, m.w - 48, 1, amber, .45f);
+    auto row = [&](float ry, const string &label, const vector<string> &opts,
+                   int selected, int group) {
+      title(label, m.x + 110, ry, 16, 160, paper, false);
+      const float startX = m.x + 204;
+      const float totalW = m.w - 228;
+      const float gap = 6.f;
+      const float bw = (totalW - gap * (opts.size() - 1)) / opts.size();
+      for (int i = 0; i < int(opts.size()); ++i) {
+        Rect r{startX + i * (bw + gap), ry - 15, bw, 30};
+        settingButtons.push_back({r, group, i});
+        bool active = i == selected;
+        bool over = r.has(mx, my);
+        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+             active ? 1.f : (over ? .8f : .45f));
+        line(r.cx(), r.cy(), r.w, r.h,
+             active ? 0x3a2e1d : (over ? 0x252019 : 0x181511), .98f);
+        title(opts[i], r.cx(), r.cy(), 13, r.w - 6,
+              active ? 0xffffff : (over ? amber : paper), false);
+      }
+    };
+    static constexpr float kSpeeds[] = {0.5f, 0.75f, 1.f, 1.5f, 2.f};
+    int speedIdx = 2;
+    for (int i = 0; i < 5; ++i)
+      if (abs(director.speed - kSpeeds[i]) < 0.05f) speedIdx = i;
+    row(m.y + 102, "Animation speed", {"0.5×", "0.75×", "1×", "1.5×", "2×"},
+        speedIdx, 0);
+    int motionIdx = game.motion == Instant ? 2 : game.motion == Reduced ? 1 : 0;
+    row(m.y + 162, "Motion style", {"Natural", "Reduced", "Instant"},
+        motionIdx, 1);
+    static constexpr int kPaces[] = {0, 200, 750, 1400, 2400};
+    int paceIdx = 2;
+    for (int i = 0; i < 5; ++i)
+      if (abs(botPaceMs - kPaces[i]) <= 60) paceIdx = i;
+    row(m.y + 222, "Turn speed", {"Instant", "Fast", "Normal", "Relaxed", "Slow"},
+        paceIdx, 2);
+    row(m.y + 282, "Audio volume", {"Mute", "Normal", "High"},
+        clamp(game.volume, 0, 2), 3);
+    title("O toggles Settings  ·  M Motion  ·  V Volume  ·  Esc closes", m.cx(),
+          m.y + 332, 13, m.w - 36, 0xc8b89b, false);
+    Rect close{m.cx() - 62, m.y + 354, 124, 30};
+    settingButtons.push_back({close, 4, 0});
+    bool over = close.has(mx, my);
+    line(close.cx(), close.cy(), close.w + 2, close.h + 2, amber,
+         over ? 1.f : .65f);
+    line(close.cx(), close.cy(), close.w, close.h, over ? 0x352a1b : 0x1a1610,
+         .98f);
+    title("Close", close.cx(), close.cy(), 15, 100, over ? 0xffffff : amber,
+          false);
   }
   void draw(float dt) {
     static const GLint spanUniform = glGetUniformLocation(program, "seatSpan");
@@ -600,6 +1215,12 @@ struct Room {
       return;
     }
     rebuild();
+    director.step(dt, game.motion);
+    float slideTarget = historyOpen ? 1.f : 0.f;
+    historySlide = lerp(historySlide, slideTarget,
+                        game.motion == Instant ? 1.f : 1 - expf(-dt * 16.f));
+    if (abs(historySlide - slideTarget) < 0.005f)
+      historySlide = slideTarget;
     auto hovered = under();
     hot = hovered ? hovered->key : "";
     if (zoneSeat < 0)
@@ -608,22 +1229,17 @@ struct Room {
         if (!s.area.w)
           continue;
         int who = absSeat(i);
+        // Draw opposing hand backs BEFORE header so ~3/4 tucks behind the name/hand/mana bar.
+        if (i > 0)
+          drawOpponentHand(who, s);
         header(who, s);
         zones(who, s);
+        if (i == 0 && zoneSeat < 0) {
+          const Rect hr = handRect();
+          line(hr.x + hr.w + 3.f, hr.cy(), 1.f, hr.h - 14.f, 0xd9bd84, .36f);
+        }
         if (i > 1 && focus < 0)
           line(s.area.x - 6, s.board.cy(), 1, s.board.h - 15, 0xd9bd84, .6);
-        if (i == 0 && focus < 0)
-          line(640, s.area.y - 4, s.area.w, 1, 0xd9bd84, .48);
-        if (i > 0 && player(who)["board"].empty()) {
-          int total = player(who)["hand"].asInt();
-          for (int j = 0; j < min(10, total); j++) {
-            float delta = j - (min(10, total) - 1) * .5f;
-            card(0,
-                 {s.board.cx() + delta * 16,
-                  s.board.y + 44 + delta * delta * .95f, -delta * 5},
-                 45, 2);
-          }
-        }
       }
     else {
       string label = zoneName(zoneIndex);
@@ -635,15 +1251,73 @@ struct Room {
             640, 33, 23, 790);
     }
     panel();
+    drawCenterBar();
+    const bool showStack =
+        engine && !stress && zoneSeat < 0 && !v()["stack"].empty();
     for (auto &f : cards)
-      if (f.key != hot || f.zone != "hand")
+      if ((f.key != hot || f.zone != "hand") && f.zone != "stack")
         renderFace(f, dt);
     if (auto raised = byKey(hot); raised && raised->zone == "hand")
       renderFace(*raised, dt);
+    if (showStack) {
+      // Draw a compact scrim per caster playmat, clamped inside that mat's bounds.
+      map<int, vector<const Face *>> groups;
+      for (auto &f : cards)
+        if (f.zone == "stack") {
+          int rel = f.who >= 0 && f.who < n ? relative(f.who) : -1;
+          int bucket = rel >= 0 && region[rel].board.w > 0 ? f.who : -1;
+          groups[bucket].push_back(&f);
+        }
+      for (auto &[bucket, list] : groups) {
+        float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
+        bool hasTop = false;
+        for (const Face *f : list) {
+          float hw = f->w * .5f + 10.f;
+          float hh = f->w * .697f + 22.f;
+          minX = min(minX, f->p.x - hw);
+          maxX = max(maxX, f->p.x + hw);
+          minY = min(minY, f->p.y - hh);
+          maxY = max(maxY, f->p.y + hh);
+          if (f->order == 0) hasTop = true;
+        }
+        if (bucket >= 0) {
+          const Rect &mat = region[relative(bucket)].board;
+          minX = max(minX, mat.x + 2.f);
+          maxX = min(maxX, mat.x + mat.w - 2.f);
+          minY = max(minY, mat.y + 2.f);
+          maxY = min(maxY, mat.y + mat.h - 2.f);
+        }
+        float cx = (minX + maxX) * .5f, cy = (minY + maxY) * .5f;
+        float sw = max(84.f, maxX - minX), sh = max(120.f, maxY - minY);
+        unsigned accent = bucket >= 0 && bucket < 4 ? colors[bucket] : amber;
+        quad(12, {cx, cy}, sw * 1.06f, sh * 1.06f, 0, 0, 0x070706, .82f);
+        line(cx, minY + 11, sw - 12, 1.5f, accent, hasTop ? .85f : .55f);
+        title(hasTop ? "Pending  ·  Next" : "Pending", cx, minY + 2, 12,
+              sw - 12, hasTop ? amber : accent, false);
+      }
+      for (auto &f : cards)
+        if (f.zone == "stack" && f.key != hot)
+          renderFace(f, dt);
+      if (auto raised = byKey(hot); raised && raised->zone == "stack")
+        renderFace(*raised, dt);
+    }
+    for (const auto &g : director.ghosts) {
+      if (g.delay > 0 || g.alpha < 0.08f)
+        continue;
+      float gw = g.curW / (1 + (g.cur.y - 400) * .00018f);
+      if (g.slot || g.hidden)
+        card(g.hidden ? 0 : g.slot, g.cur, gw, 4 + g.lift, 0, 0, true);
+      else {
+        quad(4, g.cur, gw, gw * 1.39f, 2 + g.lift, 0, 0x2e302c, g.alpha);
+        title(g.name, g.cur.x, g.cur.y, 13, gw - 5);
+      }
+    }
     if (auto f = byKey(hot);
-        f && f->zone == "board" && !f->hidden && !grab && peek.empty()) {
+        f && (f->zone == "board" || f->zone == "stack") && !f->hidden &&
+        !grab && peek.empty()) {
       auto r = f->bounds();
-      quad(12, {r.cx(), r.y - 6}, 12, 12, 0, 0, colors[f->who], .85);
+      unsigned accent = f->who >= 0 && f->who < 4 ? colors[f->who] : amber;
+      quad(12, {r.cx(), r.y - 6}, 12, 12, 0, 0, accent, .85);
     }
     if (auto f = byKey(pressed); grab && f)
       card(f->slot, {mx, my, f->p.a}, 128, 31, -.15);
@@ -654,11 +1328,15 @@ struct Room {
         card(f->slot, {x, 384}, 460, 0, -.3393);
       else
         title(f->name, x, 382, 23, 450);
-      title(player(f->who)["name"].asString() + "  ·  " + zoneNameFor(*f) +
-                "  " + f->meta,
+      string ownerName = f->who >= 0 && f->who < n
+                             ? player(f->who)["name"].asString()
+                             : "Table";
+      title(ownerName + "  ·  " + zoneNameFor(*f) + "  " + f->meta,
             x, 735, 18, 552);
       title("Esc   Close", x, 767, 14, 140, amber, false);
     }
+    drawHistoryDrawer();
+    drawSettingsModal();
     if (game.controller) {
       disk(mx, my, 9, 0x19140d);
       disk(mx, my, 6, amber);
@@ -667,6 +1345,8 @@ struct Room {
   string zoneNameFor(const Face &f) const {
     return f.zone == "board"     ? "Battlefield"
            : f.zone == "hand"    ? "Hand"
+           : f.zone == "stack"   ? (f.stackKind == "ability" ? "Pending ability"
+                                                             : "Pending spell")
            : f.zone == "discard" ? "Graveyard"
                                  : f.zone;
   }
@@ -715,6 +1395,7 @@ struct Room {
       clearSelection();
     else if (zoneSeat >= 0) {
       zoneSeat = zoneIndex = -1;
+      suppressFlights = true;
       dirty = true;
     } else
       focusOn(-1);
@@ -730,15 +1411,46 @@ struct Room {
   void down() {
     if (!net.ready || n < 2 || n > 4)
       return;
+    if (settingsOpen) {
+      for (const auto &sb : settingButtons)
+        if (sb.r.has(mx, my)) {
+          applySetting(sb.group, sb.value);
+          return;
+        }
+      if (!settingsModalRect().has(mx, my))
+        settingsOpen = false;
+      return;
+    }
+    if (settingsButtonRect().has(mx, my)) {
+      toggleSettings();
+      return;
+    }
+    if (historyOpen) {
+      if (historyCloseRect.has(mx, my) || !historyDrawerRect().has(mx, my))
+        historyOpen = false;
+      return;
+    }
+    if (focus < 0 && zoneSeat < 0) {
+      if (historyTriggerRect.has(mx, my) || historyButtonRect().has(mx, my)) {
+        toggleHistory();
+        return;
+      }
+      for (const auto &pill : phasePills)
+        if (pill.r.has(mx, my)) {
+          if (engine)
+            sendPlan("go", pill.point);
+          return;
+        }
+    }
     if (auto preview = byKey(peek)) {
       const float cx = preview->p.x < 640 ? 914 : 337;
       peek.clear();
       if (abs(mx - cx) < 235 && my > 55 && my < 790)
         return;
     }
-    if (mx >= 977 && my >= 640) {
+    if (panelRect().has(mx, my)) {
       if (focus >= 0 || zoneSeat >= 0) {
-        if (my < 674)
+        if (my < panelRect().y + 62.f)
           dismiss();
         else if (focus >= 0) {
           expanded = !expanded;
@@ -751,8 +1463,18 @@ struct Room {
           answer(optionIds[i]);
           return;
         }
-      if (!engine && my < 680)
-        manual(mx < 1119 ? "draw" : "pass");
+      if (!engine && my < panelRect().cy())
+        manual(mx < panelRect().cx() ? "draw" : "pass");
+      return;
+    }
+    if (auto f = under(); f && f->zone == "stack") {
+      if (linked(*f) >= 0) {
+        pressed = f->key;
+        downX = mx;
+        downY = my;
+      } else {
+        inspect();
+      }
       return;
     }
     if (zoneSeat < 0)
@@ -780,6 +1502,7 @@ struct Room {
                 }
                 zoneSeat = who;
                 zoneIndex = j;
+                suppressFlights = true;
                 dirty = true;
               }
               return;
@@ -823,10 +1546,10 @@ struct Room {
     grab = false;
     if (!f || !net.ready)
       return;
-    if (dragging && my >= 580 && f->who == net.me) {
+    if (dragging && mx < region[0].board.x && f->who == net.me) {
       int idx = 0;
       for (auto &h : cards)
-        if (h.zone == "hand" && h.key != f->key && h.p.x < mx)
+        if (h.zone == "hand" && h.key != f->key && h.p.y < my)
           idx++;
       if (engine && f->zone == "hand") {
         erase(order, f->key);
@@ -910,7 +1633,18 @@ struct Room {
         if (e.button.button == SDL_BUTTON_RIGHT) {
           if (grab || !pressed.empty())
             clearSelection();
-          else
+          else if (!historyOpen && !settingsOpen && focus < 0 && zoneSeat < 0) {
+            bool toggled = false;
+            for (const auto &pill : phasePills)
+              if (pill.r.has(mx, my) && pill.point != "turn") {
+                if (engine)
+                  sendPlan("stop", pill.point);
+                toggled = true;
+                break;
+              }
+            if (!toggled)
+              inspect();
+          } else
             inspect();
         }
         if (e.button.button == SDL_BUTTON_LEFT)
@@ -922,7 +1656,9 @@ struct Room {
       }
     }
     if (e.type == SDL_EVENT_MOUSE_WHEEL) {
-      if (mx > 960 && my > 580)
+      if (historyOpen && historyDrawerRect().has(mx, my))
+        historyScroll = max(0, historyScroll + int(e.wheel.y * 2));
+      else if (panelRect().has(mx, my))
         page = max(0, page - int(e.wheel.y));
       else {
         spread = clamp(spread + e.wheel.y * 7, 26.f, 128.f);
@@ -969,10 +1705,25 @@ struct Room {
     }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
       auto k = e.key.key;
+      if (k == SDLK_O || k == SDLK_F2) {
+        toggleSettings();
+        return;
+      }
+      if (settingsOpen) {
+        if (k == SDLK_ESCAPE)
+          settingsOpen = false;
+        return;
+      }
+      if (k == SDLK_H && engine) {
+        toggleHistory();
+        return;
+      }
       if (k == SDLK_TAB)
         toggleChoices();
       if (k == SDLK_ESCAPE) {
-        if (browsing && peek.empty() && focus < 0 && zoneSeat < 0)
+        if (historyOpen)
+          historyOpen = false;
+        else if (browsing && peek.empty() && focus < 0 && zoneSeat < 0)
           toggleChoices();
         else
           dismiss();
@@ -983,8 +1734,10 @@ struct Room {
         expanded = !expanded;
         dirty = true;
       }
-      if (k == SDLK_M || k == SDLK_V)
+      if (k == SDLK_M || k == SDLK_V) {
         game.action(char(k));
+        saveSettings();
+      }
       if (k == SDLK_SPACE && peek.empty() && focus < 0 && zoneSeat < 0) {
         if (!engine)
           manual("pass");
@@ -1036,6 +1789,7 @@ struct Room {
 int main(int argc, char **argv) try {
   Room room;
   room.stress = argc >= 2 && string(argv[1]) == "--stress";
+  room.loadSettings();
   bool proof = room.stress && argc > 2 && string(argv[2]) == "--capture";
   bool bench = room.stress && argc > 2 && string(argv[2]) == "--bench";
   if (room.stress) {
@@ -1100,7 +1854,8 @@ int main(int argc, char **argv) try {
     float scale = min(w / 1280.f, h / 800.f);
     if (width != w / scale || height != h / scale) {
       room.dirty = true;
-      room.anim.clear();
+      room.suppressFlights = true;
+      room.director.clearVisualsOnly();
     }
     width = w / scale;
     height = h / scale;

@@ -27,4 +27,4 @@ UX2 wording feedback — TableCopy in ux/multi.cpp translates the displayed phas
 
 Latest UX2 feedback supersedes the previous wording pass. During ordinary play show a single advance button and no suggested actions. Select cards directly. Tab or controller Back toggles the full list for hard-to-reach sources. Mandatory decisions still display their choices.
 
-Read [open UX2 playtest feedback](UX.md#open-playtest-feedback) before resuming. Four issues from the live Starter Commander session remain open, including newly played lands opening inspection. Continue recording examples there as Chris plays.
+The four issues in [open UX2 playtest feedback](UX.md#open-playtest-feedback) have been fixed and verified (`tests/test_ux2_feedback.py`, `tests/ux2_controls.cpp`, `make -f ux1.mk check`, `make -f ux2.mk integration`, 6× SCD `test_seat_counts.py` runs, and all release-check checks). Still awaiting Chris's UX2 live desktop re-playtest; do not advance to UX3 without explicit approval.
