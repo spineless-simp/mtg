@@ -1,0 +1,16 @@
+# Resume here · 18 December 2026
+
+Branch `ux2`, checkpoint `ux2-playtest`. UX1 was approved. **UX2 is waiting for Chris to playtest.** The usage-limit handoff does not approve UX2. The overall project is open. Read the latest user message first. For fixes, stay at this gate and record feedback in STATUS.md. Start UX3 only after explicit approval. P3 gameplay signoff is separate.
+
+## First five minutes
+
+1. Run `git status -sb` and `git log -1 --oneline`. Preserve any later work. Read the top of STATUS.md, the UX2 section of UX.md and ux/layout.md. TABLETOP_GOAL.md, PRIORITY_UX.md and ACCEPTANCE.md describe earlier contracts.
+2. For hands-on review run `./table --four` from the repository on the Linux desktop. Leave choices to the user. Use `--two` or `--three` instead to change player count. Add `--humans` for separate authenticated local windows. Use `./table --stress` separately for the read-only 185-object layout. See UX.md for keys and expected behavior. Keep automated input in disposable tests.
+3. The last complete `make -f ux2.mk integration` exited 0, including the final live SDL reconnect check. See evidence/UX2/integration.log, regression.log and timing.txt. No test is pending. For quick edits run `make -f ux2.mk check`. For a gate repeat integration, `make -f ux1.mk check` and `./release-check`. Keep release integrity checks and historical manifests intact.
+4. Keep private Scryfall images, match data and captures out of Git. The launcher fills the local image cache. Preserve exact official printings and the hidden-information boundary. No AI artwork or audio, extracted Arena media, or redistribution. Use independent Codex agents and Gemini for reviews. Standalone Gemini lacked credentials here. The installed Antigravity CLI ran Gemini on a sanitized brief.
+
+## Where to work after approval
+
+- Start with the authenticated snapshot and input loop in ux/multi.cpp and transport in ux/seat.hpp. ux/render.hpp is shared with UX1. ux/layout.hpp handles geometry. ux/room_launch.py hosts through league/launch.py. league/engine.py and provider/Bridge.java persist the supported player count. Keep the compiled bridge aligned with source.
+- For UX3 first test interruptible transitions from confirmed changes, including rapid updates and reconnect resets. Keep legal actions immediate. Check the existing P3 client and PRIORITY_UX.md for advanced priority controls before adding stack, combat, effects and recorded sound. No forced waits or inference from hidden cards. Pause again for a playable UX3 review.
+- The training decks are narrow. Only the stress fixture exercises grouped tokens and attachments. Live equivalence and parent links need provider support. Multiplayer is local loopback. Hardware controller, Deck, Windows and cross-device checks remain open. The short offline GPU run does not establish release performance. Inventory and reward systems were absent from the supplied baseline. See UX.md for UX4–UX6 and exact evidence limits.

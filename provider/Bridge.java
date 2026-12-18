@@ -15,7 +15,7 @@ public final class Bridge {
     static final BufferedReader input = new BufferedReader(new InputStreamReader(System.in));
     static final PrintStream wire = System.out;
     static final List<String> history = new ArrayList<>();
-    static final Player[] players = new Player[3];
+    static Player[] players;
     static Game game;
     static int humans, sequence;
     static boolean replay, direct, pace;
@@ -170,10 +170,10 @@ public final class Bridge {
     }
 
     static void botActed(Player bot, Game g) {
-        if (!pace || humans >= 3 || game == null || g != game || g.isSimulation())
+        if (!pace || humans >= players.length || game == null || g != game || g.isSimulation())
             return;
         int actor = seat(bot.getId());
-        if (actor < humans || actor >= 3)
+        if (actor < humans || actor >= players.length)
             return;
         botMarkActed(g);
         sequence++;
@@ -202,7 +202,7 @@ public final class Bridge {
         return object==null?"Object":object.getName();
     }
     static int seat(UUID id) {
-        for(int i=0;i<3;i++)if(players[i].getId().equals(id))return i;
+        for(int i=0;i<players.length;i++)if(players[i].getId().equals(id))return i;
         return -1;
     }
     static void emit(int actor, Map<String,Object> prompt, String result, Map<String,Object> decisionMeta) {
@@ -486,8 +486,13 @@ public final class Bridge {
         replay=args.length>3&&args[3].equals("replay");
         if(replay)mage.util.RandomUtil.setSeed(Long.parseLong(java.nio.file.Files.readString(java.nio.file.Path.of("shuffle.seed")).trim()));
         humans=Integer.parseInt(args[0]);
-        for(int i=0;i<3;i++){
-            String name=List.of("Maple","Cedar","Birch").get(i);
+        int seats = humans == 1 ? 3 : humans;
+        for (String arg : args) if (arg.startsWith("seats=")) seats=Integer.parseInt(arg.substring(6));
+        if (seats < 2 || seats > 4 || humans < 1 || humans > seats)
+            throw new IllegalArgumentException("Invalid seat count");
+        players = new Player[seats];
+        for(int i=0;i<players.length;i++){
+            String name=List.of("Maple","Cedar","Birch","Pine").get(i);
             players[i]=i<humans?new HumanPlayer(name,RangeOfInfluence.ALL,1):Setup.bot(name);
             if(i<humans)configure(players[i]);
         }

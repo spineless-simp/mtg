@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+make -s -f ux2.mk
+export HEARTH_FACES="$HOME/.cache/hearth/ux2-faces"
+mkdir -p evidence/UX2
+case " $* " in
+ *" --manual "*) export HEARTH_FACES="$HOME/.cache/hearth/ux1-faces"; python3 -B ux/faces.py || echo "Offline manual table" >&2 ;;
+ *) python3 -B ux/atlas.py || echo "Offline training cache" >&2 ;;
+esac
+if [ "${1:-}" = "--stress" ]; then
+ shift
+ python3 -B ux/stress.py | ./build/UX2/hearth --stress "$@"
+ exit $?
+fi
+exec python3 -B ux/room_launch.py "$@"

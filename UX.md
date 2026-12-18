@@ -11,7 +11,7 @@ Baseline 54633d7 (before-ux1) preserves the supplied P3.10 source, builds and ev
 
 Reference cues from Wizards' battle design article and mobile state of the game are a quiet open center, edge-bound ornament, bottom fan and immediate inspection. Use original materials and no Arena assets. Wizards' Fan Content Policy excludes use in other games. No grants for card faces are assumed from Scryfall API access. Use local authorized scans or neutral practice substitutes.
 
-## UX1 · AWAITING_PLAYTEST
+## UX1 · ACCEPTED
 
 Chris clarified that this existing Magic client must use official art through [Scryfall](https://scryfall.com/docs/api). This supersedes the provisional substitute plan above. The implementation uses full Magic faces for private Magic play. No substitute paintings remain. No cards, scans or diagnostic captures belong in a release package.
 
@@ -44,3 +44,41 @@ The frozen baseline rebuilt identically. The original release check emitted 64 P
 Independent QA exercised the Wayland build through injected SDL pointer and resize events and ran randomized input under sanitizers. Visual review found clipped card bottoms, excessive orange light, a slab-like library and mismatched drop previews. Raised the hand, toned down the wood, varied library layers and shared placement calculations. Repeated captures and tests. Standalone Gemini was absent. The official temporary v0.74.1 bundle ran version/help, but plan mode lost trust and authentication was unavailable. Two text-only Antigravity 1.6.0 Gemini 4 Hydrogen High reviews recommended stable hover footprints, DPI testing, bounded uploads, privacy isolation and atomic reward retries. Applied the rendering advice and deferred reward tests to inventory implementation. No credentials, card assets or player records were shared.
 
 On explicit resume, read STATUS.md, UX.md, PRIORITY_UX.md and feedback. Keep the baseline tag and UX1 build. UX2 needs a renderer adapter for existing per-seat projections and player-count-specific layouts, plus crowded-board and privacy tests. Do not infer acceptance of prior P3 from UX1.
+
+## UX2 · AWAITING_PLAYTEST · December 18
+
+Chris accepted UX1. The release tag is `ux1-playtest`. The new native client `build/UX2/hearth` shares the UX1 camera, card renderer, materials, texture worker, audio and shaders. `./practice` and `./playtest` are still available.
+
+### Playtest
+
+Run from this project root on CachyOS. The existing XMage installation and Java runtime are required for enforced games. Build dependencies include the UX1 development libraries, libcurl and JsonCpp. The launcher builds the C++ client as needed. The checked-in Java adapter is already compiled. Use `provider/build` with the installed JDK to rebuild from source when needed.
+
+| Command | Expected behavior |
+| --- | --- |
+| `./table --two`, `./table --three`, `./table --four` | Fresh, full XMage Commander game with one person and one, two or three training bots. Default is four. |
+| `./table --four --humans` | Four independently authenticated local windows. Each sees its own hand, public opponents, and only its own prompts. Works with the other counts too. |
+| `./table --four --manual` | Four free-play seats with the 40-face practice catalog. Manual moves are server-authorized. No enforced rules, Commander zone or reward settlement in this mode. |
+| `./table --stress` | Inspect a static, deterministic four-seat layout, 185 objects, 124 tokens, four attachments, counters and an 18-card hand. No game, accounts, rewards or simulated opponent replies. |
+| `./table --four --restart` | Restart only the HTTPS service of the matching running mode. Include --manual or --humans if used. L toggles a single client’s connection. |
+
+Close all windows in the chosen mode and relaunch for a fresh match. The supervisor archives previous playtest state in the separate ux2 subtree of XDG_STATE_HOME (normally ~/.local/state). No live game uses a prepared board. A roll may present a starting-player choice before cards are dealt. The dash for life at that step means the game has not initialized life totals yet.
+
+1. Choose Maple if asked who starts. Select Keep or Mulligan. Check the commander and face-down opposing hands. Click a name or open battlefield to focus. Click the header again or press Esc to return. Right-click a face to inspect. Click graveyard, exile or command to browse occupied zones. Library identities remain hidden.
+2. Use the legal choices at lower right or keys 1–4. Page Up/Down or the wheel over the choices changes the page. Space passes only at a live priority prompt. Drag an eligible Swamp to your own region when legal. Rearrange the hand by dropping back in the fan. In manual mode click a permanent to tap, Shift-drop for face down, F to flip, C or Shift+C for counters, G to discard, R to show, H to return, D to draw and +/- for life.
+3. In the separate crowded layout, click a token count to expand that seat, E to toggle grouping, right-click to inspect and Esc to back out. A blue dot indicates summoning sickness. Controller stick or D-pad moves, A picks or confirms, B backs out and Y inspects. Full directional focus and platform testing remain at UX5.
+
+### Design and authority
+
+[Layout comparison](ux/layout.md) records measured alternatives. The wide arrangement preserves more local manipulation space and uprights. Focus recovers opponent detail. Colors stay bound to absolute seats. Layout uses per-board indices for geometry only. Authenticated snapshots supply faces and counts. Identical offline tokens group only on matching projected characteristics, with attachments excluded. Real training lists contain no token armies or attachments, and the existing engine projection does not certify interchangeable actions or report attachment parents. Live objects stay separate when equivalence is unknown. Do not infer grouping from shared names or artwork. General live token identity and attachment links need further provider work when enabling broader catalogs.
+
+The adapter now validates and stores two to four seats. Legacy engine journals default to three. Existing account, server projection, manual authority and journal paths still govern commands. The bridge change and its compiled class are versioned. The current release check uses evidence/UX2/SHA256SUMS with the revised adapter, supervisor and check script. The prior evidence/P3.10 manifest is untouched. The texture worker loads only the 13 fixed training faces in enforced rooms. No network request depends on a match projection. The separate private cache at ~/.cache/hearth/ux2-faces/manifest.json records exact printings and licenses for 13 provider faces and 27 stress examples from Scryfall. No Magic media is in Git.
+
+### Evidence and open checks
+
+- `./release-check` exited 0 in an isolated copy, with 64 PASS lines including privacy, assisted priority, native combat, reconnection and journal recovery. Original archive absent. The earlier installed-jar Commander audit remains in evidence/UX1. Inventory and reward persistence still have no supplied implementation to test.
+- `make -f ux1.mk check` and `make -f ux2.mk integration` cover input, assets, layout geometry, catalog validation, client transport, legal play, projection privacy, recovery and full game results. See evidence/UX2. Reproducible smoke tests inject events only in a disposable build. The renderer consumes live engine queries. UX3 will extend the basic action list, stack and priority presentation and restore advanced shortcut UI inside this new client. The previous P3 client retains its advanced controls.
+- The local captures live-2-0.png, live-3-0.png, live-4-0.png through live-4-3.png and crowded/focus/expanded.png are excluded from version control. The four-window Wayland automated capture hit its timeout after three windows completed. The independent four-window offscreen GL run captured all four. Cross-device networking, Windows, real controller and Steam Deck remain unverified. The service is loopback only.
+- Run `./table --stress --capture` to refresh layout images. Run `./table --stress --bench` then `python3 ux/stats.py evidence/UX2/stress.csv`. On Radeon 890M Wayland, 1,200 uncapped warmed 1920×1080 intervals averaged 1.526 ms with p99 4.308 ms, worst 6.222 ms and zero above 8.33 ms. Mean throughput 655.2 FPS, slowest 1% 192.5 FPS. CPU submission averaged 0.305 ms, delayed GPU queries 1.209 ms. This measures a short offline focus, hover and expansion run, excluding initial decode, live network traffic, combat effects and physical display limits. See timing.txt and stress.csv. No release performance claim.
+- Independent Codex checks found a reconnect key filtered out while disconnected and release/cancel ordering problems. Both were fixed and retested through SDL. Screenshot review led to moving candles outside the seat areas, replacing empty shadow blocks with engraved outlines and separating creature stats from group counts. Gemini 4 through Antigravity reviewed a sanitized brief, recommending projection, stale-version, control-mode and expanded-stack tests. Checked actor-only replies, stale rejection and layout identity. The standalone Gemini bundle still lacks authentication. No match data was shared.
+
+Resume at this gate only on explicit direction. Next is UX3 animation, rules-driven effects, combat, stack, priority and sound. Preserve the separate interactive and stress launch paths.

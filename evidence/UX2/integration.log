@@ -1,0 +1,44 @@
+8 objects per seat, portrait widths (local, left, top, right)
+            Wide   101.5    59.5    59.5    59.5
+      Four-sided    80.2    81.5    80.2    81.5
+   Sides upright    80.2    67.1    80.2    67.1
+         Focused   177.9
+16 objects per seat, portrait widths (local, left, top, right)
+            Wide    69.8    44.0    44.0    44.0
+      Four-sided    52.6    54.7    52.6    54.7
+   Sides upright    52.6    45.9    52.6    45.9
+         Focused   117.7
+120 objects per seat, portrait widths (local, left, top, right)
+            Wide    69.8    36.1    36.1    36.1
+      Four-sided    45.5    42.6    45.5    42.6
+   Sides upright    45.5    42.4    45.5    42.4
+         Focused   101.4
+36 objects per seat, portrait widths (local, left, top, right)
+            Wide    45.6    28.4    28.4    28.4
+      Four-sided    36.8    33.6    36.8    33.6
+   Sides upright    36.8    34.5    36.8    34.5
+         Focused    82.9
+PASS seat geometry, focus, coverage, counters, taps, grouping, attachment exposure and expansion
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.010s
+
+OK
+PASS controller focus, inspect, token expansion, exile, back and hidden identities
+PASS 2 manual seats, draw, reorder, hidden move, tap, flip, return, private choice and hard restart
+PASS 3 manual seats, draw, reorder, hidden move, tap, flip, return, private choice and hard restart
+PASS 4 manual seats, draw, reorder, hidden move, tap, flip, return, private choice and hard restart
+PASS Commander with 1 human seat(s), private plan without shared revision change, reconnect, actor-only prompt and live answer
+PASS Commander with 3 human seat(s), private plan without shared revision change, reconnect, actor-only prompt and live answer
+PASS 2 seats / 2 human(s) / 0 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 4 seats / 4 human(s) / 0 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 2 seats / 1 human(s) / 1 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 4 seats / 1 human(s) / 3 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 3 seats / 3 human(s) / 0 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 3 seats / 1 human(s) / 2 bot(s), private hands, commander zones, actor-only prompt, legal land, stale answer rejected, exact recovery
+PASS 2 seat solo Commander through result after 13 answered decisions
+PASS 4 seat solo Commander through result after 16 answered decisions
+NVIDIA GeForce RTX 4050 Laptop GPU/PCIe/SSE2 / offscreen
+PASS manual focus, inspect, cancel, drop, tap, counter, graveyard, draw and pass
+NVIDIA GeForce RTX 4050 Laptop GPU/PCIe/SSE2 / offscreen
+PASS Commander focus, inspect, cancel, reorder, Keep, land, pass and reconnect

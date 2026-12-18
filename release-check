@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 trap 'echo "FAIL release check at line $LINENO" >&2' ERR
-sha256sum -c evidence/P3.10/SHA256SUMS
+sha256sum -c evidence/UX2/SHA256SUMS
 python3 -B provider/verify_package.py
 root=$PWD
 tmp=$(mktemp -d)

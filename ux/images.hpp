@@ -12,19 +12,21 @@
 #include <turbojpeg.h>
 #include <vector>
 
-// Practice deck only. The loader knows neither deck order nor visibility.
-// Never pass a network object ID or a hidden card identity to this adapter.
+// Fixed public catalogs only. The loader knows neither deck order nor
+// visibility. Never pass a network object ID or a hidden card identity to this
+// adapter.
 struct Images {
   GLuint get(int i) const { return i >= 1 && i <= 40 ? textures[i] : 0; }
   bool original(int i) const { return get(i) != 0; }
-  bool done() const { return processed == 40; }
+  bool done() const { return processed == limit; }
 
-  void start() {
+  void start(int count = 40) {
     stop();
+    limit = std::clamp(count, 1, 40);
     const char *dir = std::getenv("HEARTH_FACES");
     const std::string root = dir ? dir : "";
     worker = std::jthread([this, root](std::stop_token token) {
-      for (int i = 1; i <= 40; ++i) {
+      for (int i = 1; i <= limit; ++i) {
         std::unique_lock lock(mutex);
         if (!available.wait(lock, token, [&] { return ready.size() < 3; }))
           return;
@@ -178,7 +180,7 @@ private:
                            TJPF_RGBA);
   }
   std::array<GLuint, 41> textures{};
-  int processed = 0;
+  int processed = 0, limit = 40;
   std::mutex mutex;
   std::condition_variable_any available;
   std::deque<Job> ready;

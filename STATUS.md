@@ -1,4 +1,14 @@
-AWAITING_PLAYTEST UX1
+AWAITING_PLAYTEST UX2
+
+See [HANDOFF.md](HANDOFF.md) for the agent restart checklist.
+
+December 18 · Chris accepted UX1 (“Advance. This looks great.”). UX1 remains tagged ux1-playtest. Original P3 signoff is separate. UX2 is the current gate. Do not advance to UX3 without explicit instruction. No active runtime goal was present.
+
+Launch `./table --four` for a fresh four-player XMage Commander game as Maple with three bots. Replace four with two or three for the other compositions. Add `--humans` for independent authenticated windows or `--manual` for free tables. `./table --stress` is an explicitly separate read-only layout test. All instructions, observations, evidence and limitations are in UX.md. There is no UX2 feedback yet. On resume, read the user's latest feedback and retest any fixes here before offering the next checkpoint.
+
+## Previous presentation checkpoint (accepted)
+
+ACCEPTED UX1
 
 December 17 · Current presentation gate. Run `./practice` for the fresh standalone native practice table. R deals again. Prior P3 acceptance remains pending. No explicit UX1 feedback yet beyond the requirement for official Scryfall faces, now integrated. No automatic advance. See UX.md for measurements, controls, known issues and resumption. Resume only on Chris’s explicit instruction, addressing any requested changes at UX1 first. No active runtime goal was present.
 

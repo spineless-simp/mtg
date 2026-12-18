@@ -1,5 +1,5 @@
 CXXFLAGS := -std=c++20 -O2 -Wall -Wextra -pthread
-build/UX1/hearth: ux/practice.cpp ux/control.hpp ux/images.hpp model.hpp gesture.hpp card_audio.hpp
+build/UX1/hearth: ux/practice.cpp ux/render.hpp ux/control.hpp ux/images.hpp model.hpp gesture.hpp card_audio.hpp
 	mkdir -p build/UX1
 	$(CXX) $(CXXFLAGS) $< -o $@ $$(pkg-config --libs --cflags sdl3 sdl3-ttf glew libturbojpeg)
 .PHONY: check

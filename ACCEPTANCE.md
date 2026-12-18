@@ -79,3 +79,15 @@ The table stays live during the presentation. The play sequence can run behind t
 | Unchanged rules, privacy and recovery | evidence/UX1/regression.log, recovery.log and commander.log | Network presentation in UX2, unavailable archive |
 | Frame pacing | evidence/UX1/frames.csv and timing.txt, methodology in UX.md | Sustained stress, Deck and Windows |
 | Collections and rewards | P4/P5 absent in supplied source | Cannot verify yet |
+
+## UX2 · AWAITING_PLAYTEST
+
+UX1 accepted by Chris. The existing P3 review remains separate.
+
+| Area | Evidence | Open |
+| --- | --- | --- |
+| Two, three and four seats | ux/layout.md, evidence/UX2/layout.log, local live captures | Human composition review |
+| Authenticated Commander, manual and bot games | evidence/UX2/seat-counts.log, finishes.log, input.log and regression.log | Other devices, wider card catalogs |
+| Grouping, focus and inspection | `./table --stress`, ux/stress.py, tests/ux2_controls.cpp | Live provider token equivalence and attachment metadata |
+| GPU and frame pacing | evidence/UX2/stress.csv and timing.txt | Sustained, end-to-end and handheld benchmarks |
+| Asset and hidden-state checks | ux/test_atlas.py, tests/test_seat.py, tests/test_seat_counts.py | Platform packaging |

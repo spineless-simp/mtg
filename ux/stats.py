@@ -1,9 +1,10 @@
 """Summarize measured intervals and delayed GL timer queries, in milliseconds."""
 import csv
+import sys
 from math import ceil
 from statistics import mean
 from pathlib import Path
-with Path("evidence/UX1/frames.csv").open() as source:
+with Path(sys.argv[1] if len(sys.argv)>1 else "evidence/UX1/frames.csv").open() as source:
     rows = list(csv.DictReader(source))
 assert len(rows) == 1200
 for key in ["interval_ms", "cpu_submit_ms", "gpu_ms"]:
