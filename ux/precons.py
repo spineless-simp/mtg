@@ -2,21 +2,24 @@
 import json
 import time
 import hashlib
+import sys
 import urllib.request
 from pathlib import Path
 from faces import save, fetch
 
 ROOT = Path.home()/'.cache/hearth/scd'
 DECKS = ('DraconicDestruction', 'FirstFlight', 'GraveDanger', 'TokenTriumph')
+HEADERS = {'User-Agent': 'Hearth/0.2 (+https://github.com/spineless-simp/mtg)', 'Accept': 'application/json'}
 
-def cache():
+def cache(decks_only=False):
     ROOT.mkdir(parents=True, exist_ok=True)
     cards, lists, sources = {}, [], []
     for name in DECKS:
         url = f'https://mtgjson.com/api/v5/decks/{name}_SCD.json'
         path = ROOT/(name+'.json')
         if not path.exists():
-            with urllib.request.urlopen(url, timeout=25) as response:
+            req = urllib.request.Request(url, headers=HEADERS)
+            with urllib.request.urlopen(req, timeout=25) as response:
                 save(path, response.read())
         data = json.loads(path.read_bytes())['data']
         sources.append(dict(url=url, path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
@@ -33,6 +36,9 @@ def cache():
     save(ROOT/'decks.txt', ('\n'.join(lists)+'\n').encode())
     names = {n:i for i,n in enumerate(cards,1)}
     save(ROOT/'names.json',json.dumps(names).encode())
+    if decks_only:
+        print('Starter Commander decks cached:', len(lists), 'cards,', len(cards), 'unique names')
+        return
     assets = []
     for name,c in cards.items():
         uid = c['identifiers']['scryfallId']
@@ -58,4 +64,4 @@ def cache():
           sum((ROOT/a['path']).exists() for a in assets),'cached faces')
 
 if __name__ == '__main__':
-    cache()
+    cache(decks_only='--decks-only' in sys.argv[1:])
