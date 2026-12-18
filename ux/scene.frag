@@ -5,7 +5,7 @@ out vec4 result;
 uniform sampler2D tex, grain, bump, timber;
 uniform vec4 tint,shape;
 uniform int mode;
-uniform float tick;
+uniform float tick, seatSpan;
 const vec3 brass=vec3(.89,.68,.36);
 float sq(float a){return a*a;}
 float line(float d,float w){float aa=max(.0002,fwidth(d)*.61);return 1.-smoothstep(w-aa,w+aa,abs(d));}
@@ -36,6 +36,11 @@ void main(){
    vec3 wood=texture(timber,p.yx/1230.).rgb;
    vec2 q=p+vec2(0,89);
    float edge=sd(q,vec2(630,281),68.);
+   if(seatSpan>0.){
+     // Match the mat border to the same projected edges as the seat grid.
+     q=p*vec2(1.,.943)/(1.-p.y*.33279/2070.)+vec2(0,107);
+     edge=sd(q,vec2(seatSpan*.5+12.,301.),26.);
+   }
    float inlay=line(edge+12.,1.)+line(edge+17.,.45)+line(edge-6.,1.8)+line(edge-11.,.5);
    float stitching=line(edge+6.,.65)*step(.35,fract((abs(q.x)+abs(q.y))*.155));
    float key=exp(-sq((p.x+90.)/630.)-sq((p.y+150.)/510.));

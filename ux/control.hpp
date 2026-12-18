@@ -323,7 +323,7 @@ struct Controls {
       break;
     }
   }
-  void cursor(float dt) {
+  void cursor(float dt, float margin = 0) {
     if (!pad || walking)
       return;
     auto axis = [&](SDL_GamepadAxis a) {
@@ -338,7 +338,7 @@ struct Controls {
                      SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP));
     if (x || y) {
       controller = true;
-      mx = clamp(mx + x * dt, 0.f, 1279.f);
+      mx = clamp(mx + x * dt, -margin, 1279.f + margin);
       my = clamp(my + y * dt, 0.f, 799.f);
     }
   }

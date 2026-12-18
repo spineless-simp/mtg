@@ -148,6 +148,27 @@ static void compare(const char *label, const vector<Seat> &table,
   std::cout << '\n';
 }
 int main() {
+  assert(lane("Artifact Creature — Golem") == 0);
+  assert(lane("Enchantment") == 1 && lane("Artifact") == 1);
+  assert(lane("Basic Land — Swamp") == 2);
+  for (float viewport : {1280.f, 1422.f, 1920.f, 2800.f})
+    for (int n : {2, 3, 4})
+      for (int focus = -1; focus < n; ++focus)
+        for (auto seat : seats(n, focus, viewport)) {
+          if (!seat.area.w) continue;
+          assert(contains({640 - viewport/2, 0, viewport, 580}, seat.area));
+          auto data = board(39);
+          for (int i = 0; i < 39; ++i) data[i].lane = i % 3;
+          auto spots = battlefield(seat.board, data, false);
+          assert(spots.size() == data.size());
+          for (auto &s : spots) {
+            auto band = seat.board;
+            band.h /= 3;
+            band.y += data[s.id - 1].lane * band.h;
+            projected(band, s);
+            assert(contains(band, s.bounds()));
+          }
+        }
   geography();
   grouping();
   // Equal-area four-sided alternative. Rotate the two side cards toward their

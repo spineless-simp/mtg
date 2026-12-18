@@ -60,16 +60,16 @@ def fixture(root=CACHE):
     hand = [card(i) for i in (14, 25, 6, 12, 23, 1, 18, 20, 4, 21, 13, 24, 5, 15, 28, 31, 8, 9)]
     angel = card(27, plus=2)
     maple = [angel, card(35, parent=angel), card(26, parent=angel), card(16),
-             card(22, tapped=True), card(29), card(11), card(30, plus=1),
+             card(22, tapped=True), card(29), card(35), card(30, plus=1),
              *army(39, 26), *lands(1, 15, 20, 24, 25, 24, 25, 15, 1, 20)]
-    cedar = [card(19), card(7), card(10), card(11, tapped=True), card(12),
+    cedar = [card(19), card(35), card(10), card(11, tapped=True), card(12),
              card(13, plus=2), *army(36, 20), *army(40, 15), *lands(*([1] * 8))]
     serra = card(18)
-    birch = [serra, card(26, parent=serra), card(16), card(23), card(27),
+    birch = [serra, card(26, parent=serra), card(35), card(23), card(27),
              card(30, tapped=True), card(31, sick=True), *army(38, 34),
              *lands(24, 25, 25, 24, 25, 24, 25, 24, 25)]
     dragon = card(22)
-    pine = [dragon, card(35, parent=dragon), card(17), card(28), card(29),
+    pine = [dragon, card(35, parent=dragon), card(35), card(28), card(29),
             *army(37, 29), *lands(15, 20, 15, 20, 15, 20, 15, 20)]
     seats = []
     for i, board in enumerate((maple, cedar, birch, pine)):

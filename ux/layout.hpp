@@ -24,23 +24,29 @@ inline Seat partition(Rect r, float rail) {
           {r.x + r.w - rail, r.y + 36, rail, r.h - 36}};
 }
 
+inline float seatSpan(float viewport) {
+  return std::clamp(viewport - 32, 1248.f, 1840.f);
+}
+
 // Indices are viewer-relative. The local seat is always zero. Focusing never
 // renumbers the other seats and their empty rectangles cannot receive input.
-inline std::vector<Seat> seats(int n, int focus = -1) {
+inline std::vector<Seat> seats(int n, int focus = -1, float viewport = 1280) {
   if (n < 2 || n > 4)
     return {};
   std::vector<Seat> result(n);
+  const float span = seatSpan(viewport);
+  const float left = 640 - span / 2;
   if (focus >= 0 && focus < n) {
-    result[focus] = partition({16, 6, 1248, 574}, 220);
+    result[focus] = partition({left, 6, span, 574}, 220);
     return result;
   }
   const float split = n == 2 ? 278 : n == 3 ? 302 : 320;
   const float rail = n == 2 ? 164 : n == 3 ? 132 : 106;
-  const float width = (1248.f - 12 * (n - 2)) / (n - 1);
-  result[0] = partition({16, split + 8, 1248, 572 - split}, 164);
+  const float width = (span - 12 * (n - 2)) / (n - 1);
+  result[0] = partition({left, split + 8, span, 572 - split}, 164);
   for (int i = 1; i < n; ++i)
     result[i] =
-        partition({16 + (i - 1) * (width + 12), 6, width, split - 6}, rail);
+        partition({left + (i - 1) * (width + 12), 6, width, split - 6}, rail);
   return result;
 }
 inline Rect zone(const Seat &s, int index) {
@@ -61,6 +67,7 @@ struct Item {
   // Empty keeps an item separate. Supply a nonempty key only for tokens
   // equivalent in all public characteristics, state and available actions.
   std::string group = {}, counters = {};
+  int lane = 1;
 };
 inline constexpr float aspect = 936.f / 672.f;
 struct Spot {
@@ -221,6 +228,33 @@ inline std::vector<Spot> pack(Rect board, const std::vector<Item> &items,
       emit(c.host);
       x += pitch(c, width);
     }
+  }
+  return result;
+}
+// Only public card types determine placement. Creature lands fight up front.
+inline int lane(std::string type) {
+  type = type.substr(0, type.find("—"));
+  if (type.find("Creature") != std::string::npos) return 0;
+  return type.find("Land") != std::string::npos ? 2 : 1;
+}
+inline std::vector<Spot> battlefield(Rect board, const std::vector<Item>& items,
+                                     bool expanded) {
+  std::map<int, const Item*> byId;
+  for (auto &a : items) byId[a.id] = &a;
+  std::vector<Item> rows[3];
+  for (auto &a : items) {
+    auto host = &a;
+    for (size_t i = 0; !expanded && i < items.size() && host->parent &&
+                       byId.contains(host->parent); ++i)
+      host = byId.at(host->parent);
+    rows[host->lane].push_back(a);
+  }
+  std::vector<Spot> result;
+  float step = board.h / 3;
+  for (int i = 0; i < 3; ++i) {
+    Rect band{board.x + 9, board.y + i * step + 5, board.w - 18, step - 10};
+    for (auto &s : pack(band, rows[i], expanded))
+      result.push_back(std::move(s));
   }
   return result;
 }

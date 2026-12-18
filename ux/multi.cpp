@@ -161,7 +161,7 @@ struct Room {
       return;
     dirty = false;
     cards.clear();
-    region = Layout::seats(n, focus < 0 ? -1 : relative(focus));
+    region = Layout::seats(n, focus < 0 ? -1 : relative(focus), width);
     for (int rel = 0; rel < n; rel++) {
       auto &area = region[rel];
       if (!area.area.w)
@@ -187,10 +187,12 @@ struct Room {
         }
         items.push_back({i + 1,
                          engine ? o["tapped"].asBool() : o["a"].asInt() == 90,
-                         ids[o["parent"].asString()], group});
+                         ids[o["parent"].asString()], group, {},
+                         engine && !o["down"].asBool()
+                             ? Layout::lane(o["type"].asString()) : 1});
       }
       auto box = area.board;
-      for (auto &spot : Layout::pack(box, items, expanded)) {
+      for (auto &spot : Layout::battlefield(box, items, expanded)) {
         auto &obj = board[spot.id - 1];
         Face f = item(who, "board", obj, spot.id);
         f.p = {spot.x, spot.y, spot.tapped ? 90.f : 0.f};
@@ -201,9 +203,9 @@ struct Room {
           f.w = min(box.h * .31f, focus < 0 ? 76.f : 138.f);
           float pad = f.w * .71f;
           f.p.x = box.x + pad +
-                  (obj["x"].asFloat() - 84) / 1112 * (box.w - 2 * pad);
+                  clamp((obj["x"].asFloat() - 84) / 1112, 0.f, 1.f) * (box.w - 2 * pad);
           f.p.y = box.y + pad +
-                  (obj["y"].asFloat() - 145) / 335 * (box.h - 2 * pad);
+                  clamp((obj["y"].asFloat() - 145) / 335, 0.f, 1.f) * (box.h - 2 * pad);
         }
         if (f.parent)
           f.meta += "  Attached to " + board[f.parent - 1]["name"].asString();
@@ -215,7 +217,7 @@ struct Room {
           continue;
         Rect b = Layout::zone(area, j);
         Face f = item(who, zoneName(j), z[int(z.size()) - 1], z.size());
-        f.w = min(b.w * .81f, (b.h - 27) * .685f);
+        f.w = min(b.w * .76f, (b.h - 34) * .66f);
         f.p = {b.cx(), b.cy() - 8};
         cards.push_back(f);
       }
@@ -253,8 +255,8 @@ struct Room {
     for (int i = 0; i < int(hand.size()); i++) {
       float dx = (i - (int(hand.size()) - 1) * .5f) * gap;
       Face f = hand[i];
-      f.w = 126;
-      f.p = {482 + dx, 688 + dx * dx * .000067f, dx * .024f};
+      f.w = 110;
+      f.p = {482 + dx, 696 + dx * dx * .000067f, dx * .024f};
       cards.push_back(f);
     }
     set<string> active;
@@ -337,7 +339,7 @@ struct Room {
       Rect b = Layout::zone(s, j);
       auto &z = owner[zoneName(j)];
       int count = j == 1 ? z.asInt() : int(z.size());
-      float w = min(b.w * .81f, (b.h - 27) * .685f);
+      float w = min(b.w * .76f, (b.h - 34) * .66f);
       float y = b.cy() - 8;
       string label = j == 0   ? (engine ? "Cmd" : "Show")
                      : j == 1 ? "Lib"
@@ -369,7 +371,7 @@ struct Room {
         for (auto &d : cmd["damage"])
           detail +=
               "   " + d["amount"].asString() + " to " + d["name"].asString();
-        title(detail, b.x + b.w, baseline + 20, 13, 2 * b.w - 5, colors[who],
+        title(detail, b.x + b.w, b.y + b.h - 3, 13, 2 * b.w - 5, colors[who],
               false);
       }
     }
@@ -393,8 +395,8 @@ struct Room {
       w += 93 * k;
       p.a *= 1 - k;
     } else {
-      p.y -= 4 * k;
-      w += 5 * k;
+      p.y -= 2 * k;
+      w += 2 * k;
     }
     w /= 1 + (p.y - 400) * .00018f;
     if (f.slot || f.hidden)
@@ -415,11 +417,13 @@ struct Room {
         badge(p.x - w * .28f, p.y - w * .43f, f.counter, amber,
               min(13.f, w * .32f));
       if (!f.power.empty()) {
-        const float bw = clamp(w * .63f, 24.f, 39.f), x = p.x + w * .29f,
+        const float bw = clamp(w * .63f, min(24.f, w * .83f), 39.f),
+                    x = p.x + min(w * .29f, (w - bw) * .5f),
                     y = p.y + w * (f.p.a > 45 ? .40f : .56f);
-        line(x, y, bw + 2, 15, 0xe4c995, .93);
-        line(x, y, bw, 13, 0x11110f, 1);
-        title(f.power, x, y, 14, bw - 1, paper, false);
+        float bh = min(15.f, w * .48f);
+        line(x, y, bw + 2, bh, 0xe4c995, .93);
+        line(x, y, bw, max(1.f, bh - 2), 0x11110f, 1);
+        title(f.power, x, y, bh - 1, bw - 1, paper, false);
       }
       if (f.sick) {
         disk(p.x + w * .34f, p.y - w * .43f, 6, 0x121a20);
@@ -507,7 +511,10 @@ struct Room {
             14, 260, amber, false);
   }
   void draw(float dt) {
-    environment(43);
+    static const GLint spanUniform = glGetUniformLocation(program, "seatSpan");
+    float span = Layout::seatSpan(width);
+    glUniform1f(spanUniform, span);
+    environment(43 + (span - 1248) * .5f);
     if (!net.ready || n < 2 || n > 4) {
       string status = net.offline ? "Disconnected   ·   L to reconnect"
                       : v().isMember("engine") ? v()["engine"].asString()
@@ -529,7 +536,7 @@ struct Room {
         if (i > 1 && focus < 0)
           line(s.area.x - 6, s.board.cy(), 1, s.board.h - 15, 0xd9bd84, .6);
         if (i == 0 && focus < 0)
-          line(640, s.area.y - 4, 1248, 1, 0xd9bd84, .48);
+          line(640, s.area.y - 4, s.area.w, 1, 0xd9bd84, .48);
         if (i > 0 && player(who)["board"].empty()) {
           int total = player(who)["hand"].asInt();
           for (int j = 0; j < min(10, total); j++) {
@@ -974,7 +981,8 @@ int main(int argc, char **argv) try {
   int frame = 0;
   Uint64 last = SDL_GetTicksNS();
   bool titled = false;
-  BenchmarkTarget output(bench);
+  BenchmarkTarget output(bench), desktop(proof);
+  if (proof) glBindFramebuffer(GL_FRAMEBUFFER, 0);
   ofstream samples;
   if (bench) {
     samples.open("evidence/UX2/stress.csv");
@@ -994,7 +1002,12 @@ int main(int argc, char **argv) try {
       continue;
     }
     output.begin(w, h);
+    if (proof && frame >= 210) desktop.begin(w, h);
     float scale = min(w / 1280.f, h / 800.f);
+    if (width != w / scale || height != h / scale) {
+      room.dirty = true;
+      room.anim.clear();
+    }
     width = w / scale;
     height = h / scale;
     glViewport(0, 0, w, h);
@@ -1035,7 +1048,7 @@ int main(int argc, char **argv) try {
     if (game.pad) {
       game.mx = room.mx;
       game.my = room.my;
-      game.cursor(min(dt, .05f));
+      game.cursor(min(dt, .05f), (Layout::seatSpan(width) - 1248) * .5f);
       if (game.controller) {
         room.mx = game.mx;
         room.my = game.my;
@@ -1079,6 +1092,9 @@ int main(int argc, char **argv) try {
         capture(w, h, "focus", "UX2");
       if (frame == 210) {
         capture(w, h, "expanded", "UX2");
+      }
+      if (frame == 260) {
+        capture(w, h, "desktop", "UX2");
         break;
       }
     }
