@@ -19,11 +19,15 @@ parser.set_defaults(count=4)
 modes = parser.add_mutually_exclusive_group()
 modes.add_argument("--manual", action="store_true", help="Free play with separate local clients")
 modes.add_argument("--humans", action="store_true", help="One authenticated Commander window per player")
+parser.add_argument("--training", action="store_true", help="Use the original Rat Colony training lists")
 parser.add_argument("--restart", action="store_true")
 args = parser.parse_args()
 size = args.count
 key = ["two","three","four"][size-2]
 mode = "manual" if args.manual else "humans" if args.humans else "bots"
+starter = None if args.training or args.manual else Path.home()/".cache/hearth/scd/decks.txt"
+if starter:
+    mode += "-scd"
 os.environ["XDG_STATE_HOME"] = str(Path(os.environ.get("XDG_STATE_HOME") or Path.home()/".local/state") / "ux2" / mode)
 launch.CLIENT = root / "build/UX2/hearth"
 signal.signal(signal.SIGTERM, signal.default_int_handler)
@@ -35,7 +39,7 @@ class Multiplayer(launch.Table):
         return super().automatic(size if args.humans else 1, ("commander", False))
 
 launch.Table = Multiplayer
-engine.Provider = functools.partial(engine.Provider, seats=size)
+engine.Provider = functools.partial(engine.Provider, seats=size, starter=starter)
 sys.argv = [sys.argv[0], "--"+key] + (["--restart"] if args.restart else [])
 try:
     launch.run()

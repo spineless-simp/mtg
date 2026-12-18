@@ -1,0 +1,61 @@
+"""Cache the full public Starter Commander lineup before any deals."""
+import json
+import time
+import hashlib
+import urllib.request
+from pathlib import Path
+from faces import save, fetch
+
+ROOT = Path.home()/'.cache/hearth/scd'
+DECKS = ('DraconicDestruction', 'FirstFlight', 'GraveDanger', 'TokenTriumph')
+
+def cache():
+    ROOT.mkdir(parents=True, exist_ok=True)
+    cards, lists, sources = {}, [], []
+    for name in DECKS:
+        url = f'https://mtgjson.com/api/v5/decks/{name}_SCD.json'
+        path = ROOT/(name+'.json')
+        if not path.exists():
+            with urllib.request.urlopen(url, timeout=25) as response:
+                save(path, response.read())
+        data = json.loads(path.read_bytes())['data']
+        sources.append(dict(url=url, path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        deck = []
+        for zone, expected in [('commander', 1), ('mainBoard', 99)]:
+            if sum(c['count'] for c in data[zone]) != expected:
+                raise ValueError(name)
+            for c in data[zone]:
+                if c['setCode'] != 'SCD' or not 1 <= c['count'] <= 99:
+                    raise ValueError(name)
+                cards.setdefault(c['name'], c)
+                deck.extend([c['name']] * c['count'])
+        lists.extend(deck)
+    save(ROOT/'decks.txt', ('\n'.join(lists)+'\n').encode())
+    names = {n:i for i,n in enumerate(cards,1)}
+    save(ROOT/'names.json',json.dumps(names).encode())
+    assets = []
+    for name,c in cards.items():
+        uid = c['identifiers']['scryfallId']
+        url = f'https://cards.scryfall.io/normal/front/{uid[0]}/{uid[1]}/{uid}.jpg'
+        path = ROOT/f'{names[name]}.jpg'
+        assets.append(dict(id=uid,name=name,url=url,path=path.name,artist=c['artist'],
+                           attribution='Wizards of the Coast and credited artist',
+                           terms='https://company.wizards.com/en/legal/fancontentpolicy',
+                           modifications=None,redistribute=False))
+        if not path.exists():
+            for attempt in range(3):
+                try:
+                    time.sleep(.12)
+                    image = fetch(url)
+                    if not image.startswith(b'\xff\xd8'): raise ValueError(name)
+                    save(path,image)
+                    break
+                except (ValueError,OSError) as error:
+                    if attempt == 2: print(name,error,flush=True)
+                    else: time.sleep(1+attempt)
+    save(ROOT/'manifest.json',json.dumps(dict(decks=sources,faces=assets),indent=2).encode())
+    print('Starter Commander:',len(lists),'cards,',len(cards),'unique names,',
+          sum((ROOT/a['path']).exists() for a in assets),'cached faces')
+
+if __name__ == '__main__':
+    cache()

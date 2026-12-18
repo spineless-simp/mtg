@@ -199,6 +199,7 @@ public final class Bridge {
         if(player!=null)return player.getName();
         var object=game.getObject(id);
         if(object==null)object=game.getCard(id);
+        if(object instanceof mage.game.permanent.Permanent perm && perm.isFaceDown(game)) return "Face-down card";
         return object==null?"Object":object.getName();
     }
     static int seat(UUID id) {
@@ -347,13 +348,15 @@ public final class Bridge {
             case PLAY_MANA, PLAY_X_MANA -> {
                 // Current lists produce only black mana and have no variable costs.
                 // Use floating mana for the chosen spell without a second decision.
-                if(direct && e.getQueryType()==PlayerQueryEvent.QueryType.PLAY_MANA &&
+                if(!Setup.starter && direct && e.getQueryType()==PlayerQueryEvent.QueryType.PLAY_MANA &&
                         p.getManaPool().get(ManaType.BLACK)>0) {
                     Thread.ofPlatform().daemon().start(()->p.setResponseManaType(p.getId(),ManaType.BLACK));
                     return;
                 }
                 for(var perm:game.getBattlefield().getAllActivePermanents(p.getId()))
-                    if(!perm.isTapped()&&perm.isLand(game)&&add(list,perm.getId()))kinds.add("mana");
+                    if((Setup.starter ? !perm.getAbilities().getAvailableActivatedManaAbilities(
+                            Zone.BATTLEFIELD,p.getId(),game).isEmpty()
+                            : !perm.isTapped() && perm.isLand(game)) && add(list,perm.getId()))kinds.add("mana");
                 for(var t:ManaType.values())if(t!=ManaType.GENERIC&&p.getManaPool().get(t)>0){
                     list.add(new Answer("Spend "+t,t));
                     kinds.add("mana");
@@ -476,8 +479,8 @@ public final class Bridge {
         stops.setStopOnStackNewObjects(true);
         user.setUserSkipPrioritySteps(stops);user.setPassPriorityActivation(false);
         user.setPassPriorityCast(false);user.setAutoOrderTrigger(false);user.setAutoTargetLevel(0);
-        user.setManaPoolAutomatic(false);p.setUserData(user);
-        p.getManaPool().setAutoPayment(false);
+        user.setManaPoolAutomatic(Setup.starter);p.setUserData(user);
+        p.getManaPool().setAutoPayment(Setup.starter);
     }
     public static void main(String[] args) throws Exception{
         System.setOut(System.err);

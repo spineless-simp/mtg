@@ -6,7 +6,8 @@ export HEARTH_FACES="$HOME/.cache/hearth/ux2-faces"
 mkdir -p evidence/UX2
 case " $* " in
  *" --manual "*) export HEARTH_FACES="$HOME/.cache/hearth/ux1-faces"; python3 -B ux/faces.py || echo "Offline manual table" >&2 ;;
- *) python3 -B ux/atlas.py || echo "Offline training cache" >&2 ;;
+ *" --training "*|*" --stress "*) python3 -B ux/atlas.py || echo "Offline training cache" >&2 ;;
+ *) export HEARTH_FACES="$HOME/.cache/hearth/scd"; python3 -B ux/precons.py ;;
 esac
 if [ "${1:-}" = "--stress" ]; then
  shift

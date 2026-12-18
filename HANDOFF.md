@@ -18,3 +18,7 @@ Branch `ux2`, checkpoint `ux2-playtest`. UX1 was approved. **UX2 is waiting for 
 ## UX2 desktop feedback follow-up
 
 The branch head after ux2-playtest contains the desktop changes. Chris requested consistent rows and maximized containment, with Deck refinement deferred. All engine seats use upper creatures, middle support permanents and lower lands, with attachments following hosts. Manual free play retains placement. The stress fixture now includes loose Swiftfoot Boots per seat. Check the local desktop.png produced by ./table --stress --capture. Layout tests exercise four widths, all seat counts and focus. Integration passed during the changes. Final badge and fixture edits were checked via layout and atlas tests and offscreen captures. Physical desktop maximize still needs user review. An already running client retains the previous executable. Preserve live sessions.
+
+## UX2 Starter Commander follow-up
+
+Summoning sickness now renders grayscale. Chris found the training lists repetitive. The default ./table --four now launches Draconic Destruction, First Flight, Grave Danger and Token Triumph in that order. Use --training for old fixtures. Modes have separate saved state. Read UX.md for validation and limitations. Still awaiting UX2 review.

@@ -65,9 +65,9 @@ def play_land(t, n, humans):
             if 0 in targets:
                 index = targets.index(0)
         elif p['type'] == 'SELECT' and v['active'] == actor:
-            lands = {c['id'] for c in v['hand'] if c['name'] == 'Swamp'}
+            lands = {c['id'] for c in v['hand'] if 'Land' in c['type']}
             idx = next((j for j, name in enumerate(p['options'])
-                        if name.startswith('Swamp') and p['links'][j] in lands), None)
+                        if p['links'][j] in lands), None)
             if idx is not None:
                 old = len(v['seats'][actor]['board'])
                 if humans > 1:
@@ -77,7 +77,7 @@ def play_land(t, n, humans):
                 after = projections(t, n, humans)
                 for seat in after:
                     board = seat['seats'][actor]['board']
-                    assert len(board) == old + 1 and any(c['name'] == 'Swamp' for c in board)
+                    assert len(board) == old + 1 and any('Land' in c['type'] for c in board)
                     assert seat['sequence'] > v['sequence']
                 assert p['links'][idx] not in {c['id'] for c in after[actor]['hand']}
                 return after
@@ -85,13 +85,16 @@ def play_land(t, n, humans):
     raise AssertionError('No legal land play reached')
 
 
-def run(n, humans):
+def run(n, humans, starter=None):
     with tempfile.TemporaryDirectory() as d, patch.object(
-            engine, 'Provider', partial(engine.Provider, seats=n)):
+            engine, 'Provider', partial(engine.Provider, seats=n, starter=starter)):
         t = TestTable(Path(d))
         try:
             t.launch(humans, 'commander', False)
             before = play_land(t, n, humans)
+            if starter:
+                assert len({p['command'][0]['name'] for p in before[0]['seats']}) == n
+                assert 'starter' not in before[0]
             t.provider.proc.kill()
             t.close()
             t.launch(humans, 'commander', False)

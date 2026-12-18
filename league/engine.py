@@ -138,7 +138,7 @@ def save(db, state):
 
 
 class Provider:
-    def __init__(self, folder, room, humans, fmt, quick, scenario=False, rewind=False, *, seats=None):
+    def __init__(self, folder, room, humans, fmt, quick, scenario=False, rewind=False, *, seats=None, starter=None):
         if seats is None:
             seats = 3 if humans == 1 else humans
         if type(seats) is not int or not (2 <= seats <= 4 and 1 <= humans <= seats):
@@ -158,6 +158,7 @@ class Provider:
                 if rewind:
                     raise RuntimeError('Cannot rewind a table that has not been created.')
                 engine_state = dict(
+                    starter=Path(starter).read_text().splitlines() if starter else None,
                     direct=True, pace=not scenario and humans < seats, seats=seats, views=[],
                     journal=[dict(a) for a in SCENARIO_ANSWERS] if scenario else [],
                     hashes=[],
@@ -173,7 +174,7 @@ class Provider:
                 if scenario:
                     engine_state['scenario'] = True
                 state['engine'] = engine_state
-                state['versions'].update(engine=VERSION,deck={'tabletop':'night-2','priority':'priority-1'}.get(fmt,'colony-1'),rules=fmt,catalog='xmage-1.4.63')
+                state['versions'].update(engine=VERSION,deck='starter-scd-1' if starter else {'tabletop':'night-2','priority':'priority-1'}.get(fmt,'colony-1'),rules=fmt,catalog='xmage-1.4.63')
             e=state['engine']
             if e.get('seats', 3)!=seats or bool(e.get('scenario'))!=scenario or state['versions']['engine']!=VERSION or (e['humans'],e['format'],e['quick'])!=(humans,fmt,quick):
                 raise RuntimeError('Incompatible saved match. Archive it with --reset to start a new game.')
@@ -205,6 +206,9 @@ class Provider:
                 args=['java','-Xmx900m','-javaagent:'+str(BUILD/'ids.jar'),'-cp',
                       str(BUILD/'java')+os.pathsep+str(LIB/'*'),'Bridge',str(e['humans']),
                       e['format'],'quick' if e['quick'] else 'full','replay']
+                if e.get('starter'):
+                    Path(work,'decks.txt').write_text('\n'.join(e['starter'])+'\n')
+                    args.insert(1, '-Dhearth.starter=true')
                 # Existing journals keep their original ordering and action set.
                 if e.get('seats', 3) != 3: args.append('seats=' + str(e['seats']))
                 if e.get('direct'):args.append('direct')

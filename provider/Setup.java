@@ -14,6 +14,28 @@ import mage.players.Player;
 
 public final class Setup {
     static boolean tabletop;
+    static final boolean starter = Boolean.getBoolean("hearth.starter");
+
+    static Deck starterDeck(UUID owner, int seat) {
+        Deck d = new Deck();
+        var set = mage.sets.StarterCommanderDecks.getInstance().getSetCardInfo();
+        try {
+            var names = java.nio.file.Files.readAllLines(java.nio.file.Path.of("decks.txt"));
+            for (int i = 0; i < 100; ++i) {
+                String name = names.get(100 * seat + i);
+                var info = set.stream().filter(c -> c.getName().equals(name)).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("Missing SCD card: " + name));
+                var card = (Card)info.getCardClass().getConstructor(UUID.class, CardSetInfo.class)
+                    .newInstance(owner,new CardSetInfo(name,"SCD",info.getCardNumber(),info.getRarity()));
+                if (i == 0) d.getSideboard().add(card);
+                else d.getCards().add(card);
+            }
+        } catch (ReflectiveOperationException | java.io.IOException ex) {
+            throw new IllegalStateException("Cannot build Starter Commander deck",ex);
+        }
+        return d;
+    }
+
     // Each adapter process owns one match. Use actual cards from the pinned set jars.
     static Deck nightDeck(UUID id) {
         Deck d = new Deck();
@@ -42,6 +64,7 @@ public final class Setup {
         @Override public boolean chooseMulligan(Game game) {return false;}
         @Override public boolean playMana(mage.abilities.Ability spell,
                 mage.abilities.costs.mana.ManaCost cost,String prompt,Game game){
+            if (starter) return super.playMana(spell,cost,prompt,game);
             // The pinned decks have exactly one mana source type. Pick a
             // reproducible payer from public untapped permanents.
             var lands=new ArrayList<>(game.getBattlefield().getAllActivePermanents(getId()));
@@ -257,7 +280,7 @@ public final class Setup {
         }
         g.setGameOptions(new GameOptions());
         var decks=new LinkedHashMap<UUID,Deck>();
-        for(Player p:players)decks.put(p.getId(),priority?priorityDeck(p.getId()):tabletop?nightDeck(p.getId()):deck(p.getId(),edh));
+        for(Player p:players)decks.put(p.getId(),starter && edh ? starterDeck(p.getId(),decks.size()) : priority?priorityDeck(p.getId()):tabletop?nightDeck(p.getId()):deck(p.getId(),edh));
         for (Player p: players) {
             Deck d=decks.get(p.getId());
             DeckValidator validator = edh ? new Commander() : new Legacy();

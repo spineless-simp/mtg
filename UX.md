@@ -82,3 +82,11 @@ The adapter now validates and stores two to four seats. Legacy engine journals d
 - Independent Codex checks found a reconnect key filtered out while disconnected and release/cancel ordering problems. Both were fixed and retested through SDL. Screenshot review led to moving candles outside the seat areas, replacing empty shadow blocks with engraved outlines and separating creature stats from group counts. Gemini 4 through Antigravity reviewed a sanitized brief, recommending projection, stale-version, control-mode and expanded-stack tests. Checked actor-only replies, stale rejection and layout identity. The standalone Gemini bundle still lacks authentication. No match data was shared.
 
 Resume at this gate only on explicit direction. Next is UX3 animation, rules-driven effects, combat, stack, priority and sound. Preserve the separate interactive and stress launch paths.
+
+### Starter Commander update · December 18
+
+The default two through four seat games use the first N of Draconic Destruction, First Flight, Grave Danger and Token Triumph (2022 SCD). Use ./table --four --training for Rat Colony. Private ~/.cache/hearth/scd contains MTGJSON deck JSON, the flattened seat lists, names, provenance manifest and 272 Scryfall normal faces. ux/precons.py fetches the entire fixed lineup independently of matches. Missing scans retry on subsequent launches. Images are keyed by name, so alternate basic land art shares a representative printing. Generated tokens outside the lineup may lack images. No downloaded content goes into Git. The private journal stores the unshuffled lists for replay.
+
+XMage validated all four lists. Four-seat bot and human games passed private projection, land, stale answer and forced replay checks. Repeat after populating the cache with
+`PYTHONPATH=league:tests HEARTH_BOT_PACE=0 python3 -B -c 'from test_seat_counts import *; d=Path.home()/".cache/hearth/scd/decks.txt"; run(4,1,d); run(4,4,d)'`.
+A disposable bot smoke test advanced through 18 decisions. Layout and atlas checks and release hashes passed. Full release regression and complete SCD matches remain open. The training bots now use XMage mana payment on these lists but still favor main-phase spells. Complex targets, allocations, tokens and timing need more testing. No changes to inventory or rewards.

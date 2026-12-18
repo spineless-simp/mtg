@@ -16,13 +16,13 @@
 // visibility. Never pass a network object ID or a hidden card identity to this
 // adapter.
 struct Images {
-  GLuint get(int i) const { return i >= 1 && i <= 40 ? textures[i] : 0; }
+  GLuint get(int i) const { return i >= 1 && i <= limit ? textures[i] : 0; }
   bool original(int i) const { return get(i) != 0; }
   bool done() const { return processed == limit; }
 
   void start(int count = 40) {
     stop();
-    limit = std::clamp(count, 1, 40);
+    limit = std::clamp(count, 1, 400);
     const char *dir = std::getenv("HEARTH_FACES");
     const std::string root = dir ? dir : "";
     worker = std::jthread([this, root](std::stop_token token) {
@@ -35,7 +35,7 @@ struct Images {
           return;
         Job job{i, 0, 0, {}};
         if (!root.empty() &&
-            decode(root + "/" + std::to_string(i) + ".jpg", job))
+            decode(root + "/" + std::to_string(i) + ".jpg", job, limit > 40 ? 600 : 1200))
           mipmaps(job);
         else
           job.rgba.clear();
@@ -136,7 +136,7 @@ private:
     }
   }
 
-  static bool decode(const std::string &path, Job &job) {
+  static bool decode(const std::string &path, Job &job, int maximum = 1200) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     const auto n = file.tellg();
     if (n <= 0 || n > 32 * 1024 * 1024)
@@ -166,7 +166,7 @@ private:
     tjscalingfactor best{0, 1};
     for (int i = 0; i < count; ++i) {
       auto f = factors[i];
-      if (f.num <= f.denom && TJSCALED(std::max(w, height), f) <= 1200 &&
+      if (f.num <= f.denom && TJSCALED(std::max(w, height), f) <= maximum &&
           f.num * best.denom > best.num * f.denom)
         best = f;
     }
@@ -179,7 +179,7 @@ private:
     return !tj3Decompress8(h, jpeg.data(), jpeg.size(), job.rgba.data(), 0,
                            TJPF_RGBA);
   }
-  std::array<GLuint, 41> textures{};
+  std::array<GLuint, 401> textures{};
   int processed = 0, limit = 40;
   std::mutex mutex;
   std::condition_variable_any available;
