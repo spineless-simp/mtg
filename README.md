@@ -106,7 +106,7 @@ Only your server needs Python, Java, and XMage. Friends only run the native clie
    ./build/UX2/hearth     # Linux
    hearth.exe             # Windows
    ```
-   Choose **Play Online** (pick a saved connection or click **+ New Connection**), enter the URL, username, password (8+ chars), and **Server Code**, then click **Register** (**Sign In** on later launches). Then **Create**, **Join** (by game invite code), or **Resume** matches. Multi-human games open a **Game Lobby** showing each seat's validity (`✓ Original` on resume) and presence — the host clicks **Start Game** / **Resume Game** only once every original player is verified and present.
+   Choose **Play Online** (defaults to `https://warehouse.tail143142.ts.net/`, override with `HEARTH_SERVER_URL` or edit in the form), enter a username, password (8+ chars), and **Server Code**, then click **Register** (**Sign In** on later launches). Built-in server decks live on the host (`~/.local/state/hearth/server/decks/` + Starter Commander cache) and are listed automatically via `op: "decks"` without client updates. Then **Create**, **Join** (by game invite code), or **Resume** matches. Multi-human games open a **Game Lobby** showing each seat's validity (`✓ Original` on resume) and presence — the host clicks **Start Game** / **Resume Game** only once every original player is verified and present.
 
 ---
 

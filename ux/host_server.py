@@ -29,6 +29,25 @@ def default_state_dir():
     return base / "hearth" / "server"
 
 
+def list_decks(folder, starter_path):
+    decks = []
+    if starter_path and starter_path.is_file():
+        decks.append(dict(id="starter", name="Starter Commander 2022",
+                          format="commander", source="server"))
+    decks.append(dict(id="training", name="Rat Colony Training",
+                      format="commander", source="server"))
+    custom_dir = folder / "decks"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    for path in sorted(custom_dir.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in (".txt", ".json"):
+            continue
+        stem = path.stem.replace("_", " ").replace("-", " ").strip()
+        if stem:
+            decks.append(dict(id="server:" + path.name, name=stem,
+                              format="commander", source="server"))
+    return decks
+
+
 def make_engine_factory(folder, starter_path):
     def start_engine(room, cap, humans, mode):
         with server.provider_lock:
@@ -74,6 +93,8 @@ def main():
 
     server.PRESENCE_TIMEOUT = max(4.0, args.presence_timeout)
     server.engine_factory = make_engine_factory(folder, args.starter_decks)
+    server.deck_catalog_fn = lambda: list_decks(folder, args.starter_decks)
+    (folder / "decks").mkdir(parents=True, exist_ok=True)
 
     httpd = server.Server((args.host, args.port), server.API)
     if args.tls:
@@ -93,10 +114,11 @@ def main():
     print(f"Hearth server listening on {scheme}://{args.host}:{httpd.server_port}/", flush=True)
     print(f"State dir:         {folder}", flush=True)
     print(f"Registration code: {reg_code}", flush=True)
-    print(f"Starter decks:     {args.starter_decks if args.starter_decks.is_file() else 'MISSING (run ./table once or ux/precons.py)'}", flush=True)
+    print(f"Starter decks:     {args.starter_decks if args.starter_decks.is_file() else 'MISSING (run python3 -B ux/precons.py --decks-only)'}", flush=True)
+    print(f"Server decks dir:  {folder / 'decks'}", flush=True)
     if not args.tls and is_loopback:
         print(f"Tailscale Funnel:  tailscale funnel --bg {httpd.server_port}", flush=True)
-    print("Friends connect with: hearth --remote  (no Tailscale, Java, or XMage needed)", flush=True)
+    print("Friends connect with: hearth  (built-in default server; no CLI flags or Tailscale needed)", flush=True)
 
     try:
         httpd.serve_forever()

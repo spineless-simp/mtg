@@ -54,6 +54,7 @@ presence_lock = threading.Lock()
 presence = {}  # room -> {player_name: last_seen_monotonic}
 PRESENCE_TIMEOUT = 6.0
 engine_factory = None  # optional callback(state, room) set by launcher
+deck_catalog_fn = None  # optional callback() -> list of {id, name, format, source}
 active_providers = {}
 provider_lock = threading.Lock()
 pending_starts = []
@@ -498,7 +499,7 @@ def dispatch(db, q):
     op = string(q, 'op')
     if op in ('register', 'login'):
         return authenticate(db, q)
-    if op not in ('view', 'lobby'):
+    if op not in ('view', 'lobby', 'decks'):
         db.execute('BEGIN IMMEDIATE')
     token = digest(string(q, 'token'))
     user = db.execute('SELECT name FROM sessions WHERE id=? AND expires>?',
@@ -508,6 +509,14 @@ def dispatch(db, q):
     if op == 'logout':
         db.execute('DELETE FROM sessions WHERE id=?', (token,))
         return dict(ok=True)
+    if op == 'decks':
+        fields(q, 'v op token')
+        if deck_catalog_fn is not None:
+            return dict(decks=deck_catalog_fn())
+        return dict(decks=[
+            dict(id='starter', name='Starter Commander 2022', format='commander', source='server'),
+            dict(id='training', name='Rat Colony Training', format='commander', source='server'),
+        ])
     if op == 'lobby':
         fields(q, 'v op token')
         rooms = []

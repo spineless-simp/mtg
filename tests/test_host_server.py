@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "league"))
+sys.path.insert(0, str(ROOT / "ux"))
 import server  # noqa: E402
 
 
@@ -83,6 +84,28 @@ class HostServerTest(unittest.TestCase):
             v=2, op="login", name="Chris", password="longpassword1"
         ), xff="198.51.100.99")
         self.assertIn("token", other_ip)
+
+    def test_server_deck_catalog_live_discovery(self):
+        import host_server  # noqa: E402
+        starter = self.folder / "decks.txt"
+        starter.write_text("Forest\n")
+        server.deck_catalog_fn = lambda: host_server.list_decks(self.folder, starter)
+        try:
+            reg = self.post(dict(
+                v=2, op="register", name="DeckTester", password="longpassword1", invite=self.reg_code
+            ))
+            d1 = self.post(dict(v=2, op="decks", token=reg["token"]))
+            ids1 = [d["id"] for d in d1["decks"]]
+            self.assertIn("starter", ids1)
+            self.assertIn("training", ids1)
+
+            # Drop a new deck into <state-dir>/decks/ without restarting the server.
+            (self.folder / "decks" / "Gruul_Beats.txt").write_text("Mountain\nForest\n")
+            d2 = self.post(dict(v=2, op="decks", token=reg["token"]))
+            names2 = [d["name"] for d in d2["decks"]]
+            self.assertIn("Gruul Beats", names2)
+        finally:
+            server.deck_catalog_fn = None
 
     def test_refuses_non_loopback_plain_http(self):
         res = subprocess.run(

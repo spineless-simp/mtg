@@ -508,7 +508,8 @@ int main() {
   sr.net.view["prompt"]["message"] = "Select blockers";
   assert(sr.declaringBlockers() && !sr.declaringAttackers());
 
-  // Remote server URL normalization + Server tab text input / Tab field switch.
+  // Remote server URL normalization + default Funnel server + Server tab text input.
+  assert(string(Room::kDefaultServerUrl) == "https://warehouse.tail143142.ts.net/");
   J rcfg(Json::objectValue);
   rcfg["url"] = "box.tailnet.ts.net";
   assert(Link::endpoint(rcfg) == "https://box.tailnet.ts.net/");

@@ -158,14 +158,25 @@ struct Room {
   int menuSeats = 4;     // 2..4
   int menuModeIdx = 0;   // 0 starter, 1 training, 2 manual
   bool menuAllHumans = false;
+  static constexpr const char *kDefaultServerUrl =
+      "https://warehouse.tail143142.ts.net/";
+  static string defaultServerUrl() {
+    if (auto env = getenv("HEARTH_SERVER_URL"); env && *env)
+      return string(env);
+    return kDefaultServerUrl;
+  }
   string joinCode, menuStatus, menuError;
-  string remoteUrl, remoteUser, remotePass, remoteInvite;
-  int remoteField = 0;   // 0 url, 1 user, 2 password, 3 server invite code
+  string remoteUrl = defaultServerUrl(), remoteUser, remotePass, remoteInvite;
+  int remoteField = 1;   // 0 url, 1 user, 2 password, 3 server invite code
   bool addingConnection = false;
   struct SavedServer {
     string url, user;
   };
   vector<SavedServer> savedServers;
+  struct ServerDeck {
+    string id, name, format, source;
+  };
+  vector<ServerDeck> serverDecks;
   struct LobbyRoom {
     string room, invite, mode, status;
     int capacity = 0, turn = 0;
@@ -562,7 +573,8 @@ struct Room {
     menuStatus = "Connected to " + activeServerLabel();
     menuTab = 2;
     refreshLobby();
-    if (lobbyRooms.empty()) menuTab = 1;
+    refreshDecks();
+    if (lobbyRooms.empty()) menuTab = 0;
   }
   void useLocalTable() {
     if (!net.hasLocalServer()) return;
@@ -571,6 +583,19 @@ struct Room {
     menuStatus = "Switched to local table";
     menuTab = 0;
     refreshLobby();
+  }
+  void refreshDecks() {
+    serverDecks.clear();
+    if (!net.menuMode || !net.hasAuth()) return;
+    J req;
+    req["op"] = "decks";
+    J res = net.rpc(std::move(req));
+    if (res.isMember("error") || !res["decks"].isArray()) return;
+    for (const auto &d : res["decks"]) {
+      if (d.isObject() && d["id"].isString())
+        serverDecks.push_back({d["id"].asString(), d["name"].asString(),
+                               d["format"].asString(), d["source"].asString()});
+    }
   }
   void refreshLobby() {
     if (!net.menuMode || !net.hasAuth()) {
@@ -1862,6 +1887,13 @@ struct Room {
         title("Free Play uses all human seats with invite-only rejoin.",
               box.cx(), box.y + 360, 14, 520, 0xc8b89b, false);
       }
+      if (!serverDecks.empty()) {
+        string dlist = "Server decks (" + to_string(serverDecks.size()) + "): ";
+        for (size_t i = 0; i < min(size_t(4), serverDecks.size()); ++i)
+          dlist += (i ? ", " : "") + serverDecks[i].name;
+        if (serverDecks.size() > 4) dlist += "...";
+        title(dlist, box.cx(), box.y + 404, 12.5f, box.w - 96, 0xb8a88d, false);
+      }
       Rect go{box.cx() - 120, box.y + 440, 240, 44};
       menuButtons.push_back({go, 4, 0, ""});
       bool over = go.has(mx, my);
@@ -2507,10 +2539,14 @@ struct Room {
             menuError.clear();
             menuStatus.clear();
             addingConnection = savedServers.empty();
+            if (remoteUrl.empty()) {
+              remoteUrl = defaultServerUrl();
+              remoteField = 1; // jump straight to Username
+            }
           } else if (mb.action == 17) {
             addingConnection = true;
-            remoteField = 0;
-            remoteUrl.clear();
+            remoteField = 1;
+            remoteUrl = defaultServerUrl();
             remoteUser.clear();
             remotePass.clear();
             remoteInvite.clear();
