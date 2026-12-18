@@ -228,6 +228,8 @@ struct Room {
   string settingsPath() const {
     if (auto xdg = getenv("XDG_CONFIG_HOME"); xdg && *xdg)
       return string(xdg) + "/hearth/settings.json";
+    if (auto app = getenv("APPDATA"); app && *app)
+      return string(app) + "/hearth/settings.json";
     if (auto home = getenv("HOME"); home && *home)
       return string(home) + "/.config/hearth/settings.json";
     return "";

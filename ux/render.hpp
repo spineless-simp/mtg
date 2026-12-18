@@ -154,9 +154,18 @@ void setup() {
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   for (int i : {0, 1}) {
     auto filename = i ? "DejaVuSerif.ttf" : "DejaVuSans.ttf";
-    for (string root :
-         {"/usr/share/fonts/TTF/", "/usr/share/fonts/truetype/dejavu/"})
-      if ((fonts[i] = TTF_OpenFont((root + filename).c_str(), 64)))
+    vector<string> candidates;
+#ifdef _WIN32
+    candidates.push_back(string("assets/fonts/") + filename);
+    candidates.push_back(i ? "C:/Windows/Fonts/georgia.ttf"
+                           : "C:/Windows/Fonts/segoeui.ttf");
+    candidates.push_back("C:/Windows/Fonts/arial.ttf");
+#else
+    candidates.push_back(string("/usr/share/fonts/TTF/") + filename);
+    candidates.push_back(string("/usr/share/fonts/truetype/dejavu/") + filename);
+#endif
+    for (const string &path : candidates)
+      if ((fonts[i] = TTF_OpenFont(path.c_str(), 64)))
         break;
     if (!fonts[i])
       throw runtime_error(filename);

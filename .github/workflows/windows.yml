@@ -1,0 +1,70 @@
+name: Windows Build
+
+on:
+  push:
+    branches: [master, ux2]
+    tags: ["v*", "*-playtest"]
+  workflow_dispatch:
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-sdl3
+            mingw-w64-ucrt-x86_64-sdl3-ttf
+            mingw-w64-ucrt-x86_64-glew
+            mingw-w64-ucrt-x86_64-libjpeg-turbo
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-jsoncpp
+
+      - name: Build UX2 multiplayer and UX1 practice binaries
+        run: |
+          mkdir -p dist/ux
+          g++ -std=c++20 -O2 -Wall -Wextra -pthread \
+            ux/multi.cpp -o dist/hearth.exe \
+            $(pkg-config --cflags --libs sdl3 sdl3-ttf glew libturbojpeg libcurl jsoncpp) \
+            -lopengl32 -lws2_32
+          g++ -std=c++20 -O2 -Wall -Wextra -pthread \
+            ux/practice.cpp -o dist/hearth-practice.exe \
+            $(pkg-config --cflags --libs sdl3 sdl3-ttf glew libturbojpeg) \
+            -lopengl32
+
+      - name: Bundle runtime DLLs and assets
+        run: |
+          copy_deps() {
+            ldd "$1" | awk '/=> \/ucrt64\/bin\// {print $3}' | while read -r dll; do
+              cp -u "$dll" dist/
+            done
+          }
+          copy_deps dist/hearth.exe
+          copy_deps dist/hearth-practice.exe
+          cp -r assets dist/assets
+          cp ux/scene.vert ux/scene.frag dist/ux/
+          cp README.md dist/
+          # Ship compiled Java bridge and Python launcher modules (no Scryfall scans or private data).
+          cp -r build/P3.10 dist/bridge
+          cp -r league dist/league
+          cp ux/room_launch.py ux/precons.py ux/faces.py ux/stress.py dist/ux/
+          rm -rf dist/league/__pycache__ dist/league/test_*.py
+
+      - name: Package zip artifact
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/* -DestinationPath hearth-windows-x64.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hearth-windows-x64
+          path: hearth-windows-x64.zip
