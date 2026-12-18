@@ -19,12 +19,13 @@ int main() {
   TableCopy mainPhase(state, 0);
   assert(mainPhase.phase() == "Main phase");
   assert(mainPhase.action(0) == "To combat");
-  assert(mainPhase.action(1) == "Play Forest");
-  assert(TableCopy(state, 1).action(0) == "Pass");
+  assert(mainPhase.visibleCount(false) == 1 && mainPhase.question().empty());
+  assert(mainPhase.visibleCount(true) == 2 && mainPhase.action(1) == "Forest");
+  assert(TableCopy(state, 1).action(0) == "Continue");
   assert(original == state);
   state["stack"][0]["name"] = "Lightning Bolt";
-  assert(TableCopy(state, 0).action(0) == "Let it resolve");
-  assert(TableCopy(state, 1).question() == "Respond?");
+  assert(TableCopy(state, 0).action(0) == "Continue");
+  assert(TableCopy(state, 1).question().empty());
   state["stack"].clear();
   state["phase"] = "postcombat main step";
   assert(TableCopy(state, 0).action(0) == "To end step");
@@ -32,7 +33,7 @@ int main() {
   prompt["message"] = "Select attackers";
   assert(TableCopy(state, 0).action(0) == "Finish choosing attackers");
   prompt["type"] = "PICK_TARGET";
-  assert(TableCopy(state, 0).action(1) == "Forest");
+  assert(TableCopy(state, 0).visibleCount(false) == 2);
   cout << "PASS contextual labels and unchanged answer data\n";
   Room r;
   cin >> r.net.view;

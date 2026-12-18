@@ -40,12 +40,11 @@ string counters(const J &map) {
 // Translate only at draw time. The original prompt, links and answer indices
 // remain authoritative for mouse, keyboard and controller submissions.
 struct TableCopy {
-  const J &view;
   const J &prompt;
   string step, message, type;
   bool mine, pending, passing;
   TableCopy(const J &state, int me)
-      : view(state), prompt(state["prompt"]), step(state["phase"].asString()),
+      : prompt(state["prompt"]), step(state["phase"].asString()),
         message(prompt["message"].asString()), type(prompt["type"].asString()),
         mine(state["active"] == me), pending(!state["stack"].empty()),
         passing(type == "SELECT" && prompt["options"][0] == "Pass priority") {}
@@ -63,8 +62,8 @@ struct TableCopy {
     return it == names.end() ? step : it->second;
   }
   string next() const {
-    if (pending) return "Let it resolve";
-    if (!mine) return "Pass";
+    if (pending) return "Continue";
+    if (!mine) return "Continue";
     if (step == "precombat main step") return "To combat";
     if (step == "postcombat main step") return "To end step";
     if (step == "upkeep") return "To draw";
@@ -74,19 +73,18 @@ struct TableCopy {
     return "Next";
   }
   string question() const {
-    if (passing) {
-      if (pending) return "Respond?";
-      if (!mine) return "Make a play?";
-      if (step == "precombat main step") return "Make a play or move to combat";
-      if (step == "postcombat main step") return "Make a play or move to the end step";
-      return "Make a play or continue";
-    }
+    if (passing) return "";
     if (type == "ASK" && message.find("ulligan") != string::npos &&
         prompt["options"].size() == 2 && prompt["options"][1] == "Keep")
       return "Keep this hand?";
     if (type == "SELECT" && message == "Select attackers") return "Who will attack?";
     if (type == "SELECT" && message == "Select blockers") return "Who will block?";
     return message;
+  }
+  // Normal play uses just the advance button. Explicit browsing preserves
+  // choices without a visible source, including graveyard abilities.
+  int visibleCount(bool browsing) const {
+    return passing && !browsing ? 1 : int(prompt["options"].size());
   }
   string action(int i) const {
     auto label = clean(prompt["options"][i].asString());
@@ -98,15 +96,6 @@ struct TableCopy {
     if (type == "ASK" && message.find("ulligan") != string::npos) {
       if (label == "Keep") return "Keep hand";
     }
-    if (!passing || i >= int(prompt["links"].size()) || label.starts_with("Untap "))
-      return label;
-    const auto &id = prompt["links"][i];
-    if (id.asString().empty()) return label;
-    for (const auto &card : view["hand"])
-      if (card["id"] == id && !card["down"].asBool()) return "Play " + label;
-    for (const auto &seat : view["seats"])
-      for (const auto &card : seat["board"])
-        if (card["id"] == id && !card["down"].asBool()) return "Use " + label;
     return label;
   }
 };
@@ -138,6 +127,7 @@ struct Room {
   map<string, float> rise;
   vector<string> order;
   map<string, Pose> anim;
+  bool browsing = false;
   vector<Rect> buttons;
   vector<int> optionIds;
   const J &v() const { return net.view; }
@@ -227,6 +217,7 @@ struct Room {
     grab = false;
     hot.clear();
     page = 0;
+    browsing = false;
     dirty = true;
     if (net.warning.size())
       submitted = -1;
@@ -553,11 +544,23 @@ struct Room {
       return;
     }
     title(copy.question(), x, 638, 16, 285, paper, false);
-    int pages = (opts.size() + 3) / 4;
+    int visible = copy.visibleCount(browsing);
+    if (copy.passing && !browsing) {
+      Rect button{x - 120, 672, 240, 48};
+      buttons.push_back(button);
+      optionIds.push_back(0);
+      bool over = button.has(mx, my);
+      quad(12, {x, button.cy()}, 370, 80, 0, 0, 0xb98744, over ? .68 : .34);
+      line(x, button.y, 228, 1, amber, over ? .95 : .55);
+      line(x, button.y + button.h, 228, 1, amber, over ? .95 : .55);
+      title(copy.next(), x, button.cy(), 23, 218, over ? 0xffffff : paper);
+      return;
+    }
+    int pages = (visible + 3) / 4;
     page = clamp(page, 0, pages - 1);
     for (int j = 0; j < 4; j++) {
       int index = page * 4 + j;
-      if (index >= int(opts.size()))
+      if (index >= visible)
         break;
       float y = 665 + 30 * j;
       Rect r{x - 140, y - 14, 280, 28};
@@ -856,6 +859,14 @@ struct Room {
     else
       peek = f->key;
   }
+  void toggleChoices() {
+    if (!engine || focus >= 0 || zoneSeat >= 0 || !peek.empty() ||
+        !TableCopy(v(), net.me).passing) return;
+    browsing = !browsing;
+    buttons.clear();
+    optionIds.clear();
+    page = 0;
+  }
   void event(SDL_Event e) {
     if (e.type == SDL_EVENT_QUIT) {
       game.running = false;
@@ -942,6 +953,9 @@ struct Room {
             f && f->who == net.me && !engine && f->zone == "board")
           manual("turn", f->num);
         break;
+      case SDL_GAMEPAD_BUTTON_BACK:
+        toggleChoices();
+        break;
       case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
         if (engine)
           page++;
@@ -955,8 +969,14 @@ struct Room {
     }
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
       auto k = e.key.key;
-      if (k == SDLK_ESCAPE)
-        dismiss();
+      if (k == SDLK_TAB)
+        toggleChoices();
+      if (k == SDLK_ESCAPE) {
+        if (browsing && peek.empty() && focus < 0 && zoneSeat < 0)
+          toggleChoices();
+        else
+          dismiss();
+      }
       if (k == SDLK_I)
         inspect();
       if (k == SDLK_E) {
