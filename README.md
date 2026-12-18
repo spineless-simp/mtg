@@ -101,12 +101,12 @@ Only your server needs Python, Java, and XMage. Friends only run the native clie
    ```
    The server prints your **Registration code** (also retrievable anytime with `python3 -B ux/host_server.py --print-invite`). It binds to `127.0.0.1` by default and refuses plain HTTP on non-loopback addresses without `--tls`.
 2. Share your `https://<host>.<tailnet>.ts.net` URL and registration code with friends.
-3. On each friend's PC, launch:
+3. On each friend's PC, just run or double-click the client (no flags, no Tailscale, no Java, no XMage needed):
    ```sh
-   ./build/UX2/hearth --remote     # Linux
-   hearth.exe --remote             # Windows
+   ./build/UX2/hearth     # Linux
+   hearth.exe             # Windows
    ```
-   In the **Server** tab, enter the URL, choose a username & password (8+ chars), paste the **Server Code**, and click **Register** (next time just click **Sign In**). Then **Create**, **Join** (by game invite code), or **Resume** saved matches — all games pause automatically on disconnect and allow only original players to rejoin.
+   Choose **Play Online** (pick a saved connection or click **+ New Connection**), enter the URL, username, password (8+ chars), and **Server Code**, then click **Register** (**Sign In** on later launches). Then **Create**, **Join** (by game invite code), or **Resume** matches. Multi-human games open a **Game Lobby** showing each seat's validity (`✓ Original` on resume) and presence — the host clicks **Start Game** / **Resume Game** only once every original player is verified and present.
 
 ---
 

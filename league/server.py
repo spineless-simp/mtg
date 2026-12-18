@@ -87,6 +87,43 @@ def missing_players(state):
         return [n for n in required if now - seen.get(n, 0.0) >= PRESENCE_TIMEOUT]
 
 
+def build_lobby_info(state):
+    expected = state.get('expectedHumans', state.get('capacity', 2))
+    seats = state.get('seats', [])
+    if 'engine' in state:
+        humans = state['engine']['humans']
+        names = [p['name'] for p in seats[:humans]]
+    else:
+        names = [p['name'] for p in seats]
+    missing = set(state.get('missingPlayers', []))
+    with presence_lock:
+        seen = presence.get(state['room'], {})
+        now = time.monotonic()
+        roster = []
+        for idx in range(expected):
+            if idx < len(names):
+                nm = names[idx]
+                present = (nm not in missing) and (now - seen.get(nm, 0.0) < PRESENCE_TIMEOUT)
+                roster.append(dict(seat=idx, name=nm, present=present, original=bool(state.get('locked'))))
+            else:
+                roster.append(dict(seat=idx, name='', present=False, original=False))
+    is_resume = bool(state.get('hasStarted')) or bool(
+        'engine' in state and state['engine'].get('hashes')
+    )
+    return dict(
+        invite=state['invite'],
+        missingPlayers=state.get('missingPlayers', []),
+        waitingForJoin=bool(state.get('waitingForJoin')),
+        expectedHumans=expected,
+        originalPlayers=names,
+        inLobby=bool(state.get('inLobby')),
+        allPresent=(not state.get('waitingForJoin')) and (not state.get('missingPlayers')),
+        isResume=is_resume,
+        host=names[0] if names else '',
+        roster=roster,
+    )
+
+
 def sync_presence_pause(state):
     if not state.get('requirePresence'):
         return False
@@ -102,6 +139,8 @@ def sync_presence_pause(state):
         state['paused'] = True
         state['missingPlayers'] = waiting
         state['waitingForJoin'] = True
+        if state.get('useLobby'):
+            state['inLobby'] = True
         return changed
     state['waitingForJoin'] = False
     state['locked'] = True
@@ -111,6 +150,15 @@ def sync_presence_pause(state):
             state['autoPaused'] = True
         state['paused'] = True
         state['missingPlayers'] = missing
+        if state.get('useLobby') and state.get('hasStarted'):
+            state['inLobby'] = True
+            changed = True
+        return changed
+    if state.get('inLobby'):
+        # All players present in the lobby: wait for host to click Start / Resume.
+        changed = bool(state.get('missingPlayers'))
+        state['missingPlayers'] = []
+        state['paused'] = True
         return changed
     changed = bool(state.get('missingPlayers')) or (state.get('autoPaused') and state.get('paused'))
     state['missingPlayers'] = []
@@ -215,11 +263,7 @@ def project(state, name):
         if state['paused']:
             result['priority'].update(open=False, **{'pass':False})
         if state.get('requirePresence'):
-            result['invite'] = state['invite']
-            result['missingPlayers'] = state.get('missingPlayers', [])
-            result['waitingForJoin'] = bool(state.get('waitingForJoin'))
-            result['expectedHumans'] = state.get('expectedHumans', e['humans'])
-            result['originalPlayers'] = [p['name'] for p in seats[:e['humans']]]
+            result.update(build_lobby_info(state))
         if 'diceRoll' in state:
             result['diceRoll'] = state['diceRoll']
         return result
@@ -229,10 +273,7 @@ def project(state, name):
     if me == 0 or state.get('requirePresence'):
         view['invite'] = state['invite']
     if state.get('requirePresence'):
-        view['missingPlayers'] = state.get('missingPlayers', [])
-        view['waitingForJoin'] = bool(state.get('waitingForJoin'))
-        view['expectedHumans'] = state.get('expectedHumans', state['capacity'])
-        view['originalPlayers'] = [p['name'] for p in seats]
+        view.update(build_lobby_info(state))
     for i, p in enumerate(seats):
         public = {k: p[k] for k in ('name', 'life', 'tokens', 'die', 'ping',
                                      'discard', 'reveal')}
@@ -489,6 +530,7 @@ def dispatch(db, q):
             if 'requirePresence' in q: allowed.add('requirePresence')
             if 'expectedHumans' in q: allowed.add('expectedHumans')
             if 'menuMode' in q: allowed.add('menuMode')
+            if 'useLobby' in q: allowed.add('useLobby')
             check(set(q) <= allowed and {'v', 'op', 'token', 'capacity'} <= set(q))
         cap = integer(q, 'capacity', 2, 4)
         if expected_humans is not None:
@@ -502,6 +544,11 @@ def dispatch(db, q):
             s['expectedHumans'] = expected_humans or cap
             s['menuMode'] = menu_mode or 'manual'
             s['autoPaused'] = False
+            if bool(q.get('useLobby')) and s['expectedHumans'] > 1:
+                s['useLobby'] = True
+                s['inLobby'] = True
+                s['paused'] = True
+                s['hasStarted'] = False
             touch_presence(room, name)
             sync_presence_pause(s)
         if settings:
@@ -509,7 +556,8 @@ def dispatch(db, q):
             record(s,name,f"Casual · {settings['life']} life · {settings['hand']} cards")
         db.execute('INSERT INTO rooms VALUES (?,?,?)', (room, invite, json.dumps(s)))
         db.execute('INSERT INTO members VALUES (?,?)', (room, name))
-        if require_presence and menu_mode in ('starter', 'training') and engine_factory is not None:
+        if (require_presence and not s.get('inLobby')
+                and menu_mode in ('starter', 'training') and engine_factory is not None):
             if s['expectedHumans'] == 1:
                 queue_engine_start(room, cap, 1, menu_mode)
         return project(s, name)
@@ -523,7 +571,7 @@ def dispatch(db, q):
     check(row, 'Room unavailable')
     s = json.loads(row[0])
     if 'engine' in s:
-        allowed_ops = ('view', 'action', 'join', 'leave') if s.get('requirePresence') else ('view', 'action')
+        allowed_ops = ('view', 'action', 'join', 'leave', 'start_lobby') if s.get('requirePresence') else ('view', 'action')
         check(op in allowed_ops, 'Provider seats locked')
         check(s['versions']['protocol']==VERSION['protocol'],'Table version mismatch')
     else:
@@ -542,7 +590,7 @@ def dispatch(db, q):
                 if sync_presence_pause(s):
                     s['rev'] += 1
                     db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
-                if 'engine' in s and engine_factory is not None and room not in active_providers:
+                if 'engine' in s and not s.get('inLobby') and engine_factory is not None and room not in active_providers:
                     queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
             return project(s, name)
         if s.get('locked'):
@@ -560,10 +608,27 @@ def dispatch(db, q):
         if s.get('requirePresence'):
             touch_presence(room, name)
             sync_presence_pause(s)
-            if (not s.get('waitingForJoin')
+            if (not s.get('inLobby') and not s.get('waitingForJoin')
                     and s.get('menuMode') in ('starter', 'training')
                     and 'engine' not in s and engine_factory is not None):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
+    elif op == 'start_lobby':
+        fields(q, 'v op token room')
+        check(s.get('requirePresence'), 'Lobby not enabled')
+        check(name == s['seats'][0]['name'], 'Only the host can start the game')
+        touch_presence(room, name)
+        sync_presence_pause(s)
+        check(not s.get('waitingForJoin'), 'Waiting for all players to join')
+        miss = missing_players(s)
+        check(not miss, 'Waiting for all players: ' + ', '.join(miss))
+        s['inLobby'] = False
+        s['hasStarted'] = True
+        s['locked'] = True
+        s['paused'] = False
+        s['autoPaused'] = False
+        if (s.get('menuMode') in ('starter', 'training') and engine_factory is not None
+                and ('engine' not in s or (room not in active_providers and s['engine'].get('status') != 'Finished'))):
+            queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
     elif op == 'leave':
         fields(q, 'v op token room')
         drop_presence(room, name)
@@ -620,11 +685,11 @@ def dispatch(db, q):
             if changed:
                 s['rev'] += 1
                 db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
-            if ('engine' not in s and not s.get('waitingForJoin')
+            if (not s.get('inLobby') and 'engine' not in s and not s.get('waitingForJoin')
                     and s.get('menuMode') in ('starter', 'training')
                     and engine_factory is not None):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
-            elif ('engine' in s and engine_factory is not None and room not in active_providers
+            elif (not s.get('inLobby') and 'engine' in s and engine_factory is not None and room not in active_providers
                     and s['engine'].get('status') != 'Finished'):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
         return project(s, name)

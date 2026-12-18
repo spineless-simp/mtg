@@ -533,12 +533,26 @@ int main() {
   rtab.key.key = SDLK_TAB;
   sr.event(rtab);
   assert(sr.remoteField == 1);
+  // Saved connections list deduplicates and moves most-recent to front.
+  sr.savedServers.clear();
+  sr.rememberServer("https://one.ts.net", "Maple");
+  sr.rememberServer("https://two.ts.net", "Cedar");
+  sr.rememberServer("https://one.ts.net", "Maple");
+  assert(sr.savedServers.size() == 2 && sr.savedServers[0].url == "https://one.ts.net");
   sr.menuOpen = false;
+  sr.net.view["inLobby"] = true;
+  sr.net.view["waitingForJoin"] = false;
+  sr.net.view["paused"] = true;
+  sr.net.view["missingPlayers"] = J(Json::arrayValue);
+  assert(sr.isLobbyWaiting());
+  sr.net.view["inLobby"] = false;
+  sr.net.view["paused"] = false;
+  assert(!sr.isLobbyWaiting());
 
   cout << "PASS animations: cross-zone flight, all-seat tap/untap, stack->board "
           "resolution, opponent hidden draw, rapid-update safety, shuffle exit, "
           "speed scaling, settings menu, peeking opponent hand, full history "
           "drawer, turn pulse, D20 roll, main menu state, respond flow, "
-          "tabletop mat flip, always-visible settings, drag-to-attack and "
-          "remote server UI\n";
+          "tabletop mat flip, always-visible settings, drag-to-attack, "
+          "remote server UI, saved connections and lobby gate\n";
 }

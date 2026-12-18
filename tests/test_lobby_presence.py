@@ -172,6 +172,71 @@ class LobbyPresenceTest(unittest.TestCase):
         self.assertFalse(v1["paused"])
         self.assertEqual(v1["missingPlayers"], [])
 
+    def test_pregame_and_resume_lobby_validity_gate(self):
+        # Create a 2-human lobby room with useLobby=True.
+        created = self.call(dict(
+            v=2, op="create", token=self.tokens["Maple"],
+            capacity=2, requirePresence=True, expectedHumans=2,
+            menuMode="manual", useLobby=True,
+        ))
+        room = created["room"]
+        invite = created["invite"]
+        self.assertTrue(created["inLobby"])
+        self.assertTrue(created["paused"])
+        self.assertFalse(created["allPresent"])
+        self.assertFalse(created["isResume"])
+        self.assertEqual(len(created["roster"]), 2)
+        self.assertTrue(created["roster"][0]["present"])
+        self.assertFalse(created["roster"][1]["present"])
+
+        # Host cannot start before all players join.
+        with self.assertRaises(server.Reject):
+            self.call(dict(v=2, op="start_lobby", token=self.tokens["Maple"], room=room))
+
+        # Cedar joins -> still inLobby until host clicks Start Game.
+        joined = self.call(dict(v=2, op="join", token=self.tokens["Cedar"], invite=invite))
+        self.assertTrue(joined["inLobby"])
+        self.assertTrue(joined["paused"])
+        self.assertTrue(joined["allPresent"])
+
+        # Non-host cannot start the game.
+        with self.assertRaises(server.Reject) as ctx:
+            self.call(dict(v=2, op="start_lobby", token=self.tokens["Cedar"], room=room))
+        self.assertIn("Only the host", str(ctx.exception))
+
+        # Outsider is rejected.
+        with self.assertRaises(server.Reject) as ctx:
+            self.call(dict(v=2, op="join", token=self.tokens["Birch"], invite=invite))
+        self.assertIn("Only original players can rejoin", str(ctx.exception))
+
+        # Host starts the game -> exits lobby and unpauses!
+        started = self.call(dict(v=2, op="start_lobby", token=self.tokens["Maple"], room=room))
+        self.assertFalse(started["inLobby"])
+        self.assertFalse(started["paused"])
+        self.assertTrue(started["isResume"])
+
+        # Cedar disconnects -> returns to Resume Lobby with original-player check!
+        self.call(dict(v=2, op="leave", token=self.tokens["Cedar"], room=room))
+        paused_view = self.call(dict(v=2, op="view", token=self.tokens["Maple"], room=room))
+        self.assertTrue(paused_view["inLobby"])
+        self.assertTrue(paused_view["paused"])
+        self.assertFalse(paused_view["allPresent"])
+        self.assertTrue(paused_view["roster"][1]["original"])
+        self.assertFalse(paused_view["roster"][1]["present"])
+
+        # Outsider Birch still blocked during resume lobby.
+        with self.assertRaises(server.Reject) as ctx:
+            self.call(dict(v=2, op="join", token=self.tokens["Birch"], invite=invite))
+        self.assertIn("Only original players can rejoin", str(ctx.exception))
+
+        # Cedar rejoins -> validated in Resume Lobby, host resumes!
+        back = self.call(dict(v=2, op="join", token=self.tokens["Cedar"], invite=invite))
+        self.assertTrue(back["inLobby"])
+        self.assertTrue(back["allPresent"])
+        resumed = self.call(dict(v=2, op="start_lobby", token=self.tokens["Maple"], room=room))
+        self.assertFalse(resumed["inLobby"])
+        self.assertFalse(resumed["paused"])
+
 
 if __name__ == "__main__":
     unittest.main()

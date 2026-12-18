@@ -154,13 +154,18 @@ struct Room {
   vector<SettingBtn> settingButtons;
   // Main menu & lobby state
   bool menuOpen = false;
-  int menuTab = 0;       // 0 create, 1 join, 2 resume, 3 remote server
+  int menuTab = -1;      // -1 home picker, 0 create, 1 join, 2 resume, 3 online server
   int menuSeats = 4;     // 2..4
   int menuModeIdx = 0;   // 0 starter, 1 training, 2 manual
   bool menuAllHumans = false;
   string joinCode, menuStatus, menuError;
   string remoteUrl, remoteUser, remotePass, remoteInvite;
   int remoteField = 0;   // 0 url, 1 user, 2 password, 3 server invite code
+  bool addingConnection = false;
+  struct SavedServer {
+    string url, user;
+  };
+  vector<SavedServer> savedServers;
   struct LobbyRoom {
     string room, invite, mode, status;
     int capacity = 0, turn = 0;
@@ -189,7 +194,8 @@ struct Room {
   string respondStackId;
   set<int> dismissedRespondSeqs;
   Rect respondBtnRect{}, respondPassRect{};
-  Rect pauseCopyRect{}, pauseMenuRect{};
+  Rect pauseCopyRect{}, pauseMenuRect{}, pauseStartRect{};
+  string lobbyError;
   Rect barRect() const { return Layout::centerBar(max(2, n), width); }
   Rect handRect() const {
     return Layout::localHand(max(2, n), focus < 0 ? -1 : relative(focus), width);
@@ -303,6 +309,17 @@ struct Room {
       remoteUrl = cfg["remoteUrl"].asString();
     if (cfg["remoteUser"].isString())
       remoteUser = cfg["remoteUser"].asString();
+    savedServers.clear();
+    if (cfg["savedServers"].isArray()) {
+      for (const auto &entry : cfg["savedServers"]) {
+        if (entry.isObject() && entry["url"].isString() &&
+            !entry["url"].asString().empty())
+          savedServers.push_back(
+              {entry["url"].asString(), entry["user"].asString()});
+      }
+    }
+    if (savedServers.empty() && !remoteUrl.empty())
+      savedServers.push_back({remoteUrl, remoteUser});
   }
   void saveSettings() const {
     if (stress) return;
@@ -322,8 +339,29 @@ struct Room {
       cfg["oppFlip"] = oppFlip;
       if (!remoteUrl.empty()) cfg["remoteUrl"] = remoteUrl;
       if (!remoteUser.empty()) cfg["remoteUser"] = remoteUser;
+      if (!savedServers.empty()) {
+        J arr(Json::arrayValue);
+        for (const auto &sv : savedServers) {
+          J o(Json::objectValue);
+          o["url"] = sv.url;
+          o["user"] = sv.user;
+          arr.append(o);
+        }
+        cfg["savedServers"] = arr;
+      }
       out << cfg;
     } catch (...) {}
+  }
+  void rememberServer(const string &url, const string &user) {
+    string norm = trimCode(url);
+    string uname = trimCode(user);
+    if (norm.empty()) return;
+    erase_if(savedServers, [&](const SavedServer &sv) {
+      return sv.url == norm && sv.user == uname;
+    });
+    savedServers.insert(savedServers.begin(), {norm, uname});
+    if (savedServers.size() > 10)
+      savedServers.resize(10);
   }
   void sendPace() {
     if (!engine || stress || !net.ready) return;
@@ -422,8 +460,18 @@ struct Room {
   }
   bool isLobbyWaiting() const {
     return net.menuMode && !menuOpen &&
-           (v()["waitingForJoin"].asBool() ||
+           (v()["inLobby"].asBool() || v()["waitingForJoin"].asBool() ||
             (v()["paused"].asBool() && !v()["missingPlayers"].empty()));
+  }
+  void startLobbyFromOverlay() {
+    if (net.roomId.empty()) return;
+    J req;
+    req["op"] = "start_lobby";
+    req["room"] = net.roomId;
+    lobbyError.clear();
+    J res = net.rpc(std::move(req));
+    if (res.isMember("error"))
+      lobbyError = res["error"].asString();
   }
   static string trimCode(string s) {
     while (!s.empty() && isspace(static_cast<unsigned char>(s.front())))
@@ -486,6 +534,8 @@ struct Room {
     remoteUrl = u;
     remoteUser = nm;
     remotePass.clear();
+    addingConnection = false;
+    rememberServer(u, nm);
     saveSettings();
     net.useEndpoint(u, "", tok, nm);
     menuStatus = "Connected to " + activeServerLabel();
@@ -539,7 +589,9 @@ struct Room {
     req["requirePresence"] = true;
     req["expectedHumans"] = humans;
     req["menuMode"] = mode;
+    if (humans > 1) req["useLobby"] = true;
     menuError.clear();
+    lobbyError.clear();
     menuStatus = "Creating game...";
     J res = net.rpc(std::move(req));
     if (res.isMember("error")) {
@@ -1683,28 +1735,75 @@ struct Room {
     line(box.cx(), box.cy(), box.w + 4, box.h + 4, amber, .85f);
     line(box.cx(), box.cy(), box.w, box.h, 0x14110e, .97f);
     title("Hearth", box.cx(), box.y + 44, 42, 340, amber);
-    string sub = activeServerLabel() + "   ·   " +
-                 (net.hasAuth() ? (net.userName.empty() ? "Player" : net.userName)
-                                : "Sign in under Server");
-    title(sub, box.cx(), box.y + 82, 14, box.w - 80, 0xc8b89b, false);
+    string sub = menuTab < 0
+                     ? "Choose how you want to play"
+                     : activeServerLabel() + "   ·   " +
+                           (net.hasAuth()
+                                ? (net.userName.empty() ? "Player" : net.userName)
+                                : "Sign in to play online");
+    title(sub, box.cx(), box.y + 82, 14, box.w - 140, 0xc8b89b, false);
+    if (menuTab >= 0) {
+      Rect backBtn{box.x + 28, box.y + 28, 92, 28};
+      menuButtons.push_back({backBtn, 14, 0, ""});
+      bool overB = backBtn.has(mx, my);
+      line(backBtn.cx(), backBtn.cy(), backBtn.w + 2, backBtn.h + 2, amber,
+           overB ? 1.f : .5f);
+      line(backBtn.cx(), backBtn.cy(), backBtn.w, backBtn.h,
+           overB ? 0x352a1b : 0x1a1610, .98f);
+      title("← Mode", backBtn.cx(), backBtn.cy(), 13, 82,
+            overB ? 0xffffff : amber, false);
+    }
     line(box.cx(), box.y + 104, box.w - 64, 1, amber, .45f);
 
-    const vector<string> tabs = {
-        "Create", "Join",
-        "Resume (" + to_string(lobbyRooms.size()) + ")", "Server"};
-    const float tw = 168.f, tgap = 12.f;
-    const float tx0 = box.cx() - (tw * 4 + tgap * 3) * .5f;
-    for (int i = 0; i < 4; ++i) {
-      Rect r{tx0 + i * (tw + tgap), box.y + 122, tw, 36};
-      menuButtons.push_back({r, 0, i, ""});
-      bool active = (menuTab == i);
-      bool over = r.has(mx, my);
-      line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
-           active ? 1.f : (over ? .8f : .45f));
-      line(r.cx(), r.cy(), r.w, r.h,
-           active ? 0x3a2e1d : (over ? 0x252019 : 0x181511), .98f);
-      title(tabs[i], r.cx(), r.cy(), 15, r.w - 14,
-            active ? 0xffffff : (over ? amber : paper), false);
+    if (menuTab < 0) {
+      // Home screen: Play Locally or Play Online (no CLI args required).
+      auto modeCard = [&](float x, int action, const string &heading,
+                          const string &desc1, const string &desc2,
+                          bool enabled) {
+        Rect r{x, box.y + 178, 324, 268};
+        menuButtons.push_back({r, action, 0, ""});
+        bool over = r.has(mx, my);
+        line(r.cx(), r.cy(), r.w + 4, r.h + 4,
+             enabled ? amber : 0x6b604f,
+             over ? 1.f : (enabled ? .72f : .42f));
+        line(r.cx(), r.cy(), r.w, r.h,
+             over ? (enabled ? 0x32281a : 0x221f1a) : 0x191612, .98f);
+        title(heading, r.cx(), r.y + 72, 26, r.w - 36,
+              enabled ? (over ? 0xffffff : amber) : 0xc2b39a);
+        line(r.cx(), r.y + 112, r.w - 90, 1, amber, enabled ? .45f : .22f);
+        title(desc1, r.cx(), r.y + 154, 15, r.w - 36, paper, false);
+        title(desc2, r.cx(), r.y + 184, 13, r.w - 36, 0xb8a88d, false);
+      };
+      modeCard(box.cx() - 344, 15, "Play Locally",
+               net.hasLocalServer() ? "Solo vs bots or local free play"
+                                    : "Requires ./table launcher",
+               net.hasLocalServer() ? "Runs on this computer"
+                                    : "No local server attached",
+               net.hasLocalServer());
+      modeCard(box.cx() + 20, 16, "Play Online",
+               "Join a hosted Hearth server",
+               savedServers.empty() ? "No saved servers yet"
+                                    : to_string(savedServers.size()) +
+                                          " saved connection(s)",
+               true);
+    } else {
+      const vector<string> tabs = {
+          "Create", "Join",
+          "Resume (" + to_string(lobbyRooms.size()) + ")", "Server"};
+      const float tw = 168.f, tgap = 12.f;
+      const float tx0 = box.cx() - (tw * 4 + tgap * 3) * .5f;
+      for (int i = 0; i < 4; ++i) {
+        Rect r{tx0 + i * (tw + tgap), box.y + 122, tw, 36};
+        menuButtons.push_back({r, 0, i, ""});
+        bool active = (menuTab == i);
+        bool over = r.has(mx, my);
+        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+             active ? 1.f : (over ? .8f : .45f));
+        line(r.cx(), r.cy(), r.w, r.h,
+             active ? 0x3a2e1d : (over ? 0x252019 : 0x181511), .98f);
+        title(tabs[i], r.cx(), r.cy(), 15, r.w - 14,
+              active ? 0xffffff : (over ? amber : paper), false);
+      }
     }
 
     auto menuChoiceRow = [&](float ry, const string &label,
@@ -1727,7 +1826,9 @@ struct Room {
       }
     };
 
-    if (menuTab == 0) {
+    if (menuTab == -1) {
+      // Home cards already rendered above.
+    } else if (menuTab == 0) {
       menuChoiceRow(box.y + 224, "Game Mode",
                     {"Starter Commander", "Training", "Free Play"},
                     menuModeIdx, 1);
@@ -1810,53 +1911,97 @@ struct Room {
         }
       }
     } else {
-      // Remote Server tab (Tailscale Funnel / HTTPS URL — no Tailscale required for friends)
-      title("Connect to a Remote Hearth Server", box.cx(), box.y + 190, 19,
-            520, amber, false);
-      auto fieldRow = [&](int idx, float ry, const string &label,
-                          const string &val, const string &placeholder,
-                          bool secret) {
-        title(label, box.x + 132, ry, 15, 160, paper, false);
-        Rect r{box.x + 226, ry - 18, box.w - 280, 36};
-        menuButtons.push_back({r, 10, idx, ""});
-        bool active = (remoteField == idx);
-        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
-             active ? 1.f : .5f);
-        line(r.cx(), r.cy(), r.w, r.h, 0x0c0b09, .98f);
-        string shown = val.empty()
-                           ? placeholder
-                           : (secret ? string(val.size(), '*') : val);
-        title(shown, r.cx(), r.cy(), 15, r.w - 22,
-              val.empty() ? 0x7a7060 : 0xffffff, false);
-      };
-      fieldRow(0, box.y + 242, "Server URL", remoteUrl,
-               "https://host.tailnet.ts.net", false);
-      fieldRow(1, box.y + 294, "Username", remoteUser,
-               "Letters, digits, _ or -", false);
-      fieldRow(2, box.y + 346, "Password", remotePass,
-               "8+ characters (not saved)", true);
-      fieldRow(3, box.y + 398, "Server Code", remoteInvite,
-               "Only needed when registering", false);
-
-      const bool showLocal = net.hasLocalServer();
-      const float bw = showLocal ? 148.f : 172.f;
-      const float gap = 14.f;
-      const int cnt = showLocal ? 3 : 2;
-      const float sx = box.cx() - (bw * cnt + gap * (cnt - 1)) * .5f;
-      auto actionBtn = [&](int i, int action, const string &lbl) {
-        Rect b{sx + i * (bw + gap), box.y + 448, bw, 38};
-        menuButtons.push_back({b, action, 0, ""});
-        bool over = b.has(mx, my);
-        line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? 1.f : .75f);
-        line(b.cx(), b.cy(), b.w, b.h, over ? 0x4b3b22 : 0x2a2216, .98f);
-        title(lbl, b.cx(), b.cy(), 15, b.w - 14, over ? 0xffffff : amber,
+      // Play Online: saved connections list OR new connection / sign-in form
+      const bool showForm = addingConnection || savedServers.empty();
+      if (!showForm) {
+        title("Saved Connections", box.x + 150, box.y + 194, 19, 240, amber,
               false);
-      };
-      actionBtn(0, 11, "Sign In");
-      actionBtn(1, 12, "Register");
-      if (showLocal) actionBtn(2, 13, "Use Local");
-      title("Tab switches fields  ·  Ctrl+V pastes  ·  Enter signs in",
-            box.cx(), box.y + 506, 12, 520, 0x9b8f79, false);
+        Rect newBtn{box.x + box.w - 208, box.y + 178, 164, 32};
+        menuButtons.push_back({newBtn, 17, 0, ""});
+        bool overN = newBtn.has(mx, my);
+        line(newBtn.cx(), newBtn.cy(), newBtn.w + 2, newBtn.h + 2, amber,
+             overN ? 1.f : .7f);
+        line(newBtn.cx(), newBtn.cy(), newBtn.w, newBtn.h,
+             overN ? 0x3d301d : 0x1f1a13, .98f);
+        title("+ New Connection", newBtn.cx(), newBtn.cy(), 13, 148,
+              overN ? 0xffffff : amber, false);
+
+        int shown = min(5, int(savedServers.size()));
+        for (int i = 0; i < shown; ++i) {
+          const auto &sv = savedServers[i];
+          Rect row{box.x + 44, box.y + 224 + i * 62.f, box.w - 132, 50};
+          Rect del{row.x + row.w + 8.f, row.y + 9.f, 36.f, 32.f};
+          menuButtons.push_back({row, 18, i, ""});
+          menuButtons.push_back({del, 19, i, ""});
+          bool over = row.has(mx, my), overD = del.has(mx, my);
+          line(row.cx(), row.cy(), row.w + 2, row.h + 2, amber,
+               over ? .95f : .45f);
+          line(row.cx(), row.cy(), row.w, row.h,
+               over ? 0x292218 : 0x1a1712, .96f);
+          title(sv.url, row.x + 250, row.y + 17, 15, 460,
+                over ? 0xffffff : paper, false);
+          title("User: " + (sv.user.empty() ? "(enter username)" : sv.user),
+                row.x + 250, row.y + 36, 12, 460, 0xc2b39a, false);
+          title("Connect", row.x + row.w - 52, row.cy(), 13, 86,
+                over ? 0xffffff : amber, false);
+
+          line(del.cx(), del.cy(), del.w + 1, del.h + 1, 0xc27c69,
+               overD ? .95f : .45f);
+          line(del.cx(), del.cy(), del.w, del.h,
+               overD ? 0x3d201a : 0x1d1412, .96f);
+          title("×", del.cx(), del.cy(), 16, 24,
+                overD ? 0xffffff : 0xffb3a1, false);
+        }
+        title("Click a saved connection to sign in, or add a new server.",
+              box.cx(), box.y + 544, 13, 520, 0x9b8f79, false);
+      } else {
+        title("Connect to a Remote Hearth Server", box.cx(), box.y + 190, 19,
+              520, amber, false);
+        auto fieldRow = [&](int idx, float ry, const string &label,
+                            const string &val, const string &placeholder,
+                            bool secret) {
+          title(label, box.x + 132, ry, 15, 160, paper, false);
+          Rect r{box.x + 226, ry - 18, box.w - 280, 36};
+          menuButtons.push_back({r, 10, idx, ""});
+          bool active = (remoteField == idx);
+          line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+               active ? 1.f : .5f);
+          line(r.cx(), r.cy(), r.w, r.h, 0x0c0b09, .98f);
+          string shown = val.empty()
+                             ? placeholder
+                             : (secret ? string(val.size(), '*') : val);
+          title(shown, r.cx(), r.cy(), 15, r.w - 22,
+                val.empty() ? 0x7a7060 : 0xffffff, false);
+        };
+        fieldRow(0, box.y + 242, "Server URL", remoteUrl,
+                 "https://host.tailnet.ts.net", false);
+        fieldRow(1, box.y + 294, "Username", remoteUser,
+                 "Letters, digits, _ or -", false);
+        fieldRow(2, box.y + 346, "Password", remotePass,
+                 "8+ characters (not saved)", true);
+        fieldRow(3, box.y + 398, "Server Code", remoteInvite,
+                 "Only needed when registering", false);
+
+        const bool showBack = !savedServers.empty();
+        const float bw = showBack ? 148.f : 172.f;
+        const float gap = 14.f;
+        const int cnt = showBack ? 3 : 2;
+        const float sx = box.cx() - (bw * cnt + gap * (cnt - 1)) * .5f;
+        auto actionBtn = [&](int i, int action, const string &lbl) {
+          Rect b{sx + i * (bw + gap), box.y + 448, bw, 38};
+          menuButtons.push_back({b, action, 0, ""});
+          bool over = b.has(mx, my);
+          line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? 1.f : .75f);
+          line(b.cx(), b.cy(), b.w, b.h, over ? 0x4b3b22 : 0x2a2216, .98f);
+          title(lbl, b.cx(), b.cy(), 15, b.w - 14, over ? 0xffffff : amber,
+                false);
+        };
+        actionBtn(0, 11, "Sign In");
+        actionBtn(1, 12, "Register");
+        if (showBack) actionBtn(2, 20, "← Saved");
+        title("Tab switches fields  ·  Ctrl+V pastes  ·  Enter signs in",
+              box.cx(), box.y + 506, 12, 520, 0x9b8f79, false);
+      }
     }
 
     if (!menuError.empty())
@@ -1886,30 +2031,89 @@ struct Room {
           overQ ? 0xffffff : 0xffb3a1, false);
   }
   void drawLobbyPauseOverlay() {
-    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x060504, .76f);
-    Rect m{340, 230, 600, 310};
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x060504, .78f);
+    Rect m{300, 140, 680, 500};
     line(m.cx(), m.cy(), m.w + 4, m.h + 4, amber, .9f);
     line(m.cx(), m.cy(), m.w, m.h, 0x14110e, .97f);
-    bool waiting = v()["waitingForJoin"].asBool();
-    title(waiting ? "Waiting for Players to Join" : "Game Paused — Disconnected",
-          m.cx(), m.y + 42, 23, m.w - 40, amber);
-    line(m.cx(), m.y + 68, m.w - 56, 1, amber, .45f);
-    string missList;
-    for (const auto &mp : v()["missingPlayers"])
-      missList += (missList.empty() ? "" : ", ") + mp.asString();
-    title(waiting ? "Share this invite code with the other players:"
-                  : "Waiting for: " + (missList.empty() ? "all players" : missList),
-          m.cx(), m.y + 106, 16, m.w - 48, paper, false);
+    const bool isResume = v()["isResume"].asBool();
+    const bool allPresent = v()["allPresent"].asBool();
+    const bool waiting = v()["waitingForJoin"].asBool();
+    const string hostName = v()["host"].asString();
+    const bool isHost = !net.userName.empty() && net.userName == hostName;
+    const auto &roster = v()["roster"];
+
+    title(isResume ? "Resume Game Lobby"
+          : waiting ? "Game Lobby — Waiting for Players"
+                    : "Game Lobby — Ready to Start",
+          m.cx(), m.y + 40, 24, m.w - 48, amber);
+    line(m.cx(), m.y + 66, m.w - 56, 1, amber, .45f);
+
+    // Player validity & presence roster
+    int presentCount = 0;
+    const int expected = max(1, v()["expectedHumans"].asInt());
+    const int rows = roster.isArray() ? int(roster.size()) : 0;
+    for (int i = 0; i < min(4, rows); ++i) {
+      const auto &r = roster[i];
+      const bool present = r["present"].asBool();
+      if (present) presentCount++;
+      const string pname = r["name"].asString();
+      const bool orig = r["original"].asBool();
+      const bool rowHost = (i == 0 && !pname.empty());
+      Rect cardBox{m.x + 44, m.y + 88 + i * 50.f, m.w - 88, 42};
+      line(cardBox.cx(), cardBox.cy(), cardBox.w + 2, cardBox.h + 2,
+           present ? 0x6ac79b : 0x7d6b4e, present ? .85f : .4f);
+      line(cardBox.cx(), cardBox.cy(), cardBox.w, cardBox.h,
+           present ? 0x18261f : 0x1a1712, .96f);
+      disk(cardBox.x + 20, cardBox.cy(), 5.5f, present ? 0x6ce3aa : 0x8f7d62, 1.f);
+      title(pname.empty() ? ("Seat " + to_string(i + 1) + "  ·  Waiting for player...")
+                          : ("Seat " + to_string(i + 1) + "  ·  " + pname),
+            cardBox.x + 195, cardBox.cy(), 14, 300,
+            pname.empty() ? 0x9b8f79 : paper, false);
+      string badgeTxt = pname.empty() ? "Empty"
+                        : orig        ? (present ? "✓ Original · Present"
+                                                 : "Original · Absent")
+                        : rowHost     ? (present ? "Host · Present" : "Host · Absent")
+                                      : (present ? "✓ Ready" : "Absent");
+      title(badgeTxt, cardBox.x + cardBox.w - 92, cardBox.cy(), 12.5f, 160,
+            present ? 0x8cf0be : 0xe0b37a, false);
+    }
+
+    string statusLine = allPresent
+                            ? "All " + to_string(expected) + " players verified & present"
+                            : to_string(presentCount) + " / " + to_string(expected) +
+                                  " players present  ·  Game cannot start until all join";
+    title(statusLine, m.cx(), m.y + 306, 14, m.w - 56,
+          allPresent ? 0x8cf0be : 0xe0b37a, false);
+
     string inv = net.roomInvite;
     if (!inv.empty()) {
-      line(m.cx(), m.y + 150, 280, 42, amber, .65f);
-      line(m.cx(), m.y + 150, 276, 38, 0x0c0b09, .98f);
-      title(inv, m.cx(), m.y + 150, 22, 260, 0xffffff, false);
+      title("Invite Code", m.cx() - 120, m.y + 350, 14, 120, 0xc8b89b, false);
+      line(m.cx() + 30, m.y + 350, 220, 38, amber, .65f);
+      line(m.cx() + 30, m.y + 350, 216, 34, 0x0c0b09, .98f);
+      title(inv, m.cx() + 30, m.y + 350, 20, 200, 0xffffff, false);
     }
-    title("Only original players can rejoin. Game resumes when all are present.",
-          m.cx(), m.y + 198, 13, m.w - 40, 0xc8b89b, false);
-    pauseCopyRect = {m.cx() - 134, m.y + 236, 124, 34};
-    pauseMenuRect = {m.cx() + 10, m.y + 236, 124, 34};
+    title(isResume ? "Only original players passed verification can rejoin this match."
+                   : "Share the invite code so every player can join the lobby.",
+          m.cx(), m.y + 394, 13, m.w - 48, 0xb8a88d, false);
+
+    // Action buttons: Start/Resume (host + allPresent), Copy Code, Main Menu
+    pauseStartRect = {m.cx() - 216, m.y + 428, 174, 38};
+    pauseCopyRect = {m.cx() - 24, m.y + 428, 122, 38};
+    pauseMenuRect = {m.cx() + 114, m.y + 428, 122, 38};
+    const bool canStart = isHost && allPresent;
+    bool overSt = pauseStartRect.has(mx, my) && canStart;
+    line(pauseStartRect.cx(), pauseStartRect.cy(), pauseStartRect.w + 2,
+         pauseStartRect.h + 2, canStart ? 0x7ae3ae : 0x61594b,
+         canStart ? (overSt ? 1.f : .85f) : .45f);
+    line(pauseStartRect.cx(), pauseStartRect.cy(), pauseStartRect.w,
+         pauseStartRect.h,
+         canStart ? (overSt ? 0x26523b : 0x1a3829) : 0x1a1714, .98f);
+    string startLbl = !isHost      ? ("Host: " + (hostName.empty() ? "..." : hostName))
+                      : allPresent ? (isResume ? "Resume Game" : "Start Game")
+                                   : "Waiting...";
+    title(startLbl, pauseStartRect.cx(), pauseStartRect.cy(), 14, 160,
+          canStart ? (overSt ? 0xffffff : 0x9cf5c8) : 0x9b8f79, false);
+
     bool overC = pauseCopyRect.has(mx, my), overM = pauseMenuRect.has(mx, my);
     line(pauseCopyRect.cx(), pauseCopyRect.cy(), pauseCopyRect.w + 2,
          pauseCopyRect.h + 2, amber, overC ? 1.f : .6f);
@@ -1923,6 +2127,8 @@ struct Room {
          pauseMenuRect.h, overM ? 0x352a1b : 0x1a1610, .98f);
     title("Main Menu", pauseMenuRect.cx(), pauseMenuRect.cy(), 14, 108,
           overM ? 0xffffff : amber, false);
+    if (!lobbyError.empty())
+      title(lobbyError, m.cx(), m.y + 482, 13, m.w - 48, 0xff9b85, false);
   }
   void drawDiceRoll(float dt) {
     if (!diceActive || diceRolls.empty()) return;
@@ -2265,12 +2471,56 @@ struct Room {
             connectRemoteAuth(true);
           } else if (mb.action == 13) {
             useLocalTable();
+          } else if (mb.action == 14) {
+            menuTab = -1;
+            menuError.clear();
+            menuStatus.clear();
+          } else if (mb.action == 15) {
+            if (net.hasLocalServer()) {
+              useLocalTable();
+            } else {
+              menuError = "Run ./table to start a local server, or choose Play Online";
+            }
+          } else if (mb.action == 16) {
+            menuTab = 3;
+            menuError.clear();
+            menuStatus.clear();
+            addingConnection = savedServers.empty();
+          } else if (mb.action == 17) {
+            addingConnection = true;
+            remoteField = 0;
+            remoteUrl.clear();
+            remoteUser.clear();
+            remotePass.clear();
+            remoteInvite.clear();
+            menuError.clear();
+          } else if (mb.action == 18 && mb.value >= 0 &&
+                     mb.value < int(savedServers.size())) {
+            remoteUrl = savedServers[mb.value].url;
+            remoteUser = savedServers[mb.value].user;
+            remotePass.clear();
+            remoteInvite.clear();
+            remoteField = 2; // focus Password for quick sign-in
+            addingConnection = true;
+            menuError.clear();
+          } else if (mb.action == 19 && mb.value >= 0 &&
+                     mb.value < int(savedServers.size())) {
+            savedServers.erase(savedServers.begin() + mb.value);
+            saveSettings();
+          } else if (mb.action == 20) {
+            addingConnection = false;
+            menuError.clear();
           }
           return;
         }
       return;
     }
     if (isLobbyWaiting()) {
+      if (pauseStartRect.has(mx, my) && v()["allPresent"].asBool() &&
+          !net.userName.empty() && net.userName == v()["host"].asString()) {
+        startLobbyFromOverlay();
+        return;
+      }
       if (pauseCopyRect.has(mx, my) && !net.roomInvite.empty()) {
         SDL_SetClipboardText(net.roomInvite.c_str());
         return;
@@ -2774,6 +3024,8 @@ int main(int argc, char **argv) try {
   bool proof = room.stress && argc > 2 && string(argv[2]) == "--capture";
   bool bench = room.stress && argc > 2 && string(argv[2]) == "--bench";
   bool remoteArg = argc >= 2 && string(argv[1]) == "--remote";
+  bool menuArg = argc >= 2 && string(argv[1]) == "--menu";
+  bool standalone = (argc == 1);
   if (room.stress) {
     cin >> room.net.view;
     if (!room.v()["stress"].asBool() || room.v()["seats"].size() != 4)
@@ -2785,10 +3037,17 @@ int main(int argc, char **argv) try {
     room.net.startRemoteMenu();
     room.menuOpen = true;
     room.menuTab = 3;
+    room.addingConnection = room.savedServers.empty();
+  } else if (standalone) {
+    // No CLI args required: open directly to the Play Locally / Play Online home menu.
+    room.net.startRemoteMenu();
+    room.menuOpen = true;
+    room.menuTab = -1;
   } else if (!room.net.start(cin))
     return 2;
-  if (!remoteArg && (room.net.menuMode || (argc >= 2 && string(argv[1]) == "--menu"))) {
+  if (!remoteArg && !standalone && (room.net.menuMode || menuArg)) {
     room.menuOpen = true;
+    room.menuTab = -1;
     room.refreshLobby();
   }
   if (auto dir = getenv("HEARTH_FACES")) {
