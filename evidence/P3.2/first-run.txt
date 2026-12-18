@@ -1,0 +1,98 @@
+build/P3.2/hearth: OK
+build/P3.2/ids.jar: OK
+'build/P3.2/java/Bridge$1.class': OK
+'build/P3.2/java/Bridge$Answer.class': OK
+build/P3.2/java/Bridge.class: OK
+build/P3.2/java/Project.class: OK
+'build/P3.2/java/ReplayIds$1.class': OK
+build/P3.2/java/ReplayIds.class: OK
+'build/P3.2/java/Setup$QuickCommander.class': OK
+'build/P3.2/java/Setup$QuickConstructed.class': OK
+'build/P3.2/java/Setup$TrainingBot.class': OK
+build/P3.2/java/Setup.class: OK
+playtest: OK
+league/launch.py: OK
+league/server.py: OK
+league/engine.py: OK
+league/casual.py: OK
+provider/Bridge.java: OK
+provider/Project.java: OK
+provider/ReplayIds.java: OK
+provider/Setup.java: OK
+provider/build: OK
+provider/cache: OK
+provider/verify_package.py: OK
+hearth.cpp: OK
+gesture.hpp: OK
+match.hpp: OK
+model.hpp: OK
+network.hpp: OK
+overview.hpp: OK
+room.hpp: OK
+Makefile: OK
+release-check: OK
+league/test_casual.py: OK
+league/test_engine.py: OK
+league/test_house.py: OK
+league/test_launch.py: OK
+league/test_match.py: OK
+league/test_native.py: OK
+league/test_scenario.py: OK
+league/test_wire.py: OK
+league/native_driver.cpp: OK
+PASS P3.2 package and agent asset allowlist
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+dummy software
+PASS P1 synthetic input and local state
+PASS P1 playtest accepted
+UNVERIFIED physical controller
+PASS pinned TLS, private signup, login checks, protocol mismatch
+PASS two, three and four seats, invitation capacity and unrelated rooms
+PASS authorized turn rotation and identical public event logs
+PASS per-account ownership, invalid actions and seat impersonation rejected
+PASS cross-seat request reuse exposes only the caller's own projection
+PASS stale, future and duplicate messages, competing writers ordered once
+PASS exact response allowlists, face-down redaction, hand and public zones, counters, tokens, dice and pings
+PASS logout and seat reclaim, pending choices, suspended hard restart, duplicate after restart, deck order, exhaustion and clean logs
+PASS turn-following, local override, public log, overview ping mapping, chime and mute
+PASS persisted mute, focused chime only and deck ping
+PASS three native clients, drag, hidden placement, focus, flip, inspection, rapid life, ping, counter, reveal and return
+PASS pending private peek, disconnect, suspend, server restart, exact seat views, resume and draw
+dummy software
+dummy software
+dummy software
+PASS actual 2/3/4 native launches, same-port restart, saved room, reset archive
+PASS lobby registration, private invite, join, login and rejoin with native windows
+PASS P2 hands-on playtest accepted
+UNVERIFIED cross-device networking
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.000s
+
+OK
+PASS three SDL seats, house settings, unanimous undo, declined undo, draw closes eligibility
+PASS saved first main, resume after choice, rewind to exact original decision
+PASS native reconnect across server restart with pending choice
+PASS rigid tap, rotated hit test, readable payment actions, 80/125/100% resize
+PASS native Commander finish Player Birch is the winner 25 responses ['ASK', 'PLAY_MANA', 'SELECT']
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 20 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 3 private projections
+PASS commander 3 humans 51 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 125 decisions, Player Birch is the winner
+Replay mismatch (ReplayError). Saved match preserved.
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+    from test_engine import exercise; exercise(1,"commander",False); exercise(1,"constructed",False)
+                                                                     ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_engine.py", line 70, in exercise
+    t.wait_ready()
+    ~~~~~~~~~~~~^^
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_engine.py", line 28, in wait_ready
+    raise AssertionError(v['engine'])
+AssertionError: Replay mismatch
+FAIL release check at line 31

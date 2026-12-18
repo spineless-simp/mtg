@@ -1,0 +1,3 @@
+PASS upkeep waits, draw step land drag enters Main 1 with the exact Swamp
+PASS native exact draw identity, untap cue and orientation
+PASS empty start, invalid drop, untimed instant, repeat ignored, two pre-tapped Swamps, direct cast and resolution

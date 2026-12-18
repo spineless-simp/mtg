@@ -1,0 +1,5 @@
+Fresh shuffle • 60 cards • 20 life • no rewards
+Check 1  Start with seven cards and empty battlefields. Keep should play nothing.
+Check 2  Play a land yourself. End turn should skip quiet steps and wait for choices.
+Check 3  Mark After blocks before combat. With an attack, you should stop before damage.
+Hearth: [Errno 1] Operation not permitted

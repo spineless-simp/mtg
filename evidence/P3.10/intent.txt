@@ -1,0 +1,2 @@
+PASS private targeting across recovery, cancel restores original choice
+PASS late Hold honored at next legal priority in combat

@@ -1,0 +1,5 @@
+TEST TRANSPORT • direct server dispatch, no network
+PASS --priority fresh room, seven retained after Keep, all boards empty through Main 1
+PASS --priority fresh room, seven retained after Keep, all boards empty through Main 1
+PASS --tabletop fresh room, seven retained after Keep, all boards empty through Main 1
+PASS relaunch archives the previous match

@@ -1,0 +1,19 @@
+TEST TRANSPORT • direct server dispatch, no network
+PASS turn-following, local override, public log, overview ping mapping, chime and mute
+PASS persisted mute, focused chime only and deck ping
+PASS three native clients, drag, hidden placement, focus, flip, inspection, rapid life, ping, counter, reveal and return
+PASS pending private peek, disconnect, suspend, server restart, exact seat views, resume and draw
+PASS three SDL seats, house settings, unanimous undo, declined undo, draw closes eligibility
+PASS native directed attacks, exact blocker assignment and withdrawal
+PASS upkeep waits, draw step land drag enters Main 1 with the exact Swamp
+PASS empty start, invalid drop, untimed instant, repeat ignored, two pre-tapped Swamps, direct cast and resolution
+PASS manual upkeep beyond five seconds, draw, main, attack, combat steps and second main
+PASS native reconnect across server restart with pending choice
+PASS rigid tap, rotated hit test, readable payment actions, 80/125/100% resize
+PASS native Commander finish Player Cedar is the winner 23 responses ['ASK', 'PLAY_MANA', 'SELECT']
+PASS native Commander cast
+PASS saved first main, resume after choice, rewind to exact original decision
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 6 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 3 private projections
+PASS commander 3 humans 16 decisions, Player Cedar is the winner

@@ -1,0 +1,8 @@
+mkdir -p build/P1.2
+g++ -std=c++20 -Wall -Wextra -O2 hearth.cpp -o build/P1.2/hearth $(pkg-config --libs --cflags sdl3 sdl3-ttf)
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./playtest --test
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+dummy software

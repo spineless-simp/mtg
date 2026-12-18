@@ -1,0 +1,19 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+jars=${XMAGE_LIB:-$HOME/.cache/hearth/xmage-1.4.63V2}
+test -f "$jars/mage-1.4.63.jar" || { echo "Missing XMage. See provider/README.md" >&2; exit 1; }
+javac=${JAVAC:-javac}
+if ! command -v "$javac" >/dev/null; then
+  javac=/tmp/mtg-engine-p1/usr/lib/jvm/java-27-openjdk/bin/javac
+fi
+mkdir -p build/P3.10/java
+"$javac" -cp "$jars/*" -d build/P3.10/java provider/*.java
+python3 - <<'PY'
+import zipfile,pathlib
+root=pathlib.Path('build/P3.10')
+with zipfile.ZipFile(root/'ids.jar','w') as jar:
+    jar.writestr('META-INF/MANIFEST.MF','Manifest-Version: 1.0\nPremain-Class: ReplayIds\n\n')
+    for f in (root/'java').glob('ReplayIds*.class'):
+        jar.write(f,f.name)
+PY

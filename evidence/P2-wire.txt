@@ -1,0 +1,7 @@
+PASS pinned TLS, private signup, login checks, protocol mismatch
+PASS two, three and four seats, invitation capacity and unrelated rooms
+PASS per-account ownership, invalid actions and seat impersonation rejected
+PASS cross-seat request reuse exposes only the caller's own projection
+PASS stale, future and duplicate messages, competing writers ordered once
+PASS exact response allowlists, face-down redaction, hand and public zones, counters, tokens, dice and pointers
+PASS logout and seat reclaim, pending choices, suspended hard restart, duplicate after restart, deck order, exhaustion and clean logs

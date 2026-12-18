@@ -1,0 +1,33 @@
+build/P2.1/hearth: OK
+playtest: OK
+league/launch.py: OK
+league/server.py: OK
+PASS P2.1 package integrity and asset allowlist
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+dummy software
+PASS P1 synthetic input and local state
+PASS P1 playtest accepted
+UNVERIFIED physical controller
+PASS pinned TLS, private signup, login checks, protocol mismatch
+PASS two, three and four seats, invitation capacity and unrelated rooms
+PASS per-account ownership, invalid actions and seat impersonation rejected
+PASS cross-seat request reuse exposes only the caller's own projection
+PASS stale, future and duplicate messages, competing writers ordered once
+PASS exact response allowlists, face-down redaction, hand and public zones, counters, tokens, dice and pointers
+PASS logout and seat reclaim, pending choices, suspended hard restart, duplicate after restart, deck order, exhaustion and clean logs
+PASS three native clients, drag, hidden placement, focus, flip, inspection, rapid life, pointer, counter, reveal and return
+PASS pending private peek, disconnect, suspend, server restart, exact seat views, resume and draw
+dummy software
+dummy software
+dummy software
+PASS actual 2/3/4 native launches, same-port restart, saved room, reset archive
+PASS lobby registration, private invite, join, login and rejoin with native windows
+UNVERIFIED P2 hands-on playtest and cross-device networking
+UNVERIFIED P3 Commander integration and match completion
+UNVERIFIED P4 inventory and imports
+UNVERIFIED P5 historical rules and rewards
+UNVERIFIED P6 packages, hardware benchmarks and restore
+UNVERIFIED final audit

@@ -1,0 +1,122 @@
+build/P3.6/hearth: OK
+build/P3.6/ids.jar: OK
+'build/P3.6/java/Bridge$1.class': OK
+'build/P3.6/java/Bridge$Answer.class': OK
+build/P3.6/java/Bridge.class: OK
+build/P3.6/java/Project.class: OK
+'build/P3.6/java/ReplayIds$1.class': OK
+build/P3.6/java/ReplayIds.class: OK
+'build/P3.6/java/Setup$QuickCommander.class': OK
+'build/P3.6/java/Setup$QuickConstructed.class': OK
+'build/P3.6/java/Setup$TrainingBot.class': OK
+build/P3.6/java/Setup.class: OK
+playtest: OK
+league/launch.py: OK
+league/server.py: OK
+league/engine.py: OK
+league/casual.py: OK
+league/response.py: OK
+provider/Bridge.java: OK
+provider/Project.java: OK
+provider/ReplayIds.java: OK
+provider/Setup.java: OK
+provider/build: OK
+provider/cache: OK
+provider/verify_package.py: OK
+hearth.cpp: OK
+battlelines.hpp: OK
+direct.hpp: OK
+gesture.hpp: OK
+match.hpp: OK
+model.hpp: OK
+network.hpp: OK
+overview.hpp: OK
+room.hpp: OK
+table_controls.hpp: OK
+timer.hpp: OK
+Makefile: OK
+release-check: OK
+league/test_cast.py: OK
+league/test_casual.py: OK
+league/test_direct.py: OK
+league/test_engine.py: OK
+league/test_flow.py: OK
+league/test_gestures.py: OK
+league/test_house.py: OK
+league/test_launch.py: OK
+league/test_match.py: OK
+league/test_native.py: OK
+league/test_response.py: OK
+league/test_scenario.py: OK
+league/test_wire.py: OK
+league/native_driver.cpp: OK
+PASS P3.6 package and agent asset allowlist
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+dummy software
+PASS P1 synthetic input and local state
+PASS P1 playtest accepted
+UNVERIFIED physical controller
+PASS pinned TLS, private signup, login checks, protocol mismatch
+PASS two, three and four seats, invitation capacity and unrelated rooms
+PASS authorized turn rotation and identical public event logs
+PASS per-account ownership, invalid actions and seat impersonation rejected
+PASS cross-seat request reuse exposes only the caller's own projection
+PASS stale, future and duplicate messages, competing writers ordered once
+PASS exact response allowlists, face-down redaction, hand and public zones, counters, tokens, dice and pings
+PASS logout and seat reclaim, pending choices, suspended hard restart, duplicate after restart, deck order, exhaustion and clean logs
+PASS turn-following, local override, public log, overview ping mapping, chime and mute
+PASS persisted mute, focused chime only and deck ping
+PASS three native clients, drag, hidden placement, focus, flip, inspection, rapid life, ping, counter, reveal and return
+PASS pending private peek, disconnect, suspend, server restart, exact seat views, resume and draw
+dummy software
+dummy software
+dummy software
+PASS actual 2/3/4 native launches, same-port restart, fresh games, archived rooms
+PASS lobby registration, private invite, join, login and rejoin with native windows
+PASS P2 hands-on playtest accepted
+UNVERIFIED cross-device networking
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.001s
+
+OK
+PASS three SDL seats, house settings, unanimous undo, declined undo, draw closes eligibility
+PASS saved first main, resume after choice, rewind to exact original decision
+PASS native reconnect across server restart with pending choice
+PASS rigid tap, rotated hit test, readable payment actions, 80/125/100% resize
+PASS native Commander finish Player Birch is the winner 23 responses ['ASK', 'PLAY_MANA', 'SELECT']
+PASS native Commander cast
+PASS manual upkeep beyond five seconds, draw, main, attack, combat steps and second main
+PASS pause preserves remaining response time, late answers rejected, mandatory choices untimed
+PASS empty start, invalid drop, timed instant, expiry, two pre-tapped Swamps, direct cast and resolution
+PASS native directed attacks, exact blocker assignment and withdrawal
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 20 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 3 private projections
+PASS commander 3 humans 51 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS tabletop 1 humans 111 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 354 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS constructed 1 humans 103 decisions, Player Birch is the winner
+/tmp/mtg-engine-p1/mage.zip: OK
+PASS partners + 98 basics accepted=true
+PASS too few accepted=false
+PASS too many accepted=false
+PASS off-color basic accepted=false
+PASS duplicate spell accepted=false
+PASS banned Black Lotus accepted=false
+PASS three-seat opening, 40 life, seven cards after free mulligan, two partners per command zone
+PASS accepted and declined hand replacement
+PASS independent 0/2/4 taxes and hand cast excluded
+PASS per-partner and per-opponent combat damage, noncombat excluded
+PASS controller change and 21 damage eliminates only target
+UNVERIFIED P3 hands-on acceptance and decks beyond the training selection
+UNVERIFIED P4 inventory and imports
+UNVERIFIED P5 historical rules and rewards
+UNVERIFIED P6 packages, hardware benchmarks and restore
+UNVERIFIED final audit

@@ -1,0 +1,89 @@
+build/P3.9/hearth: OK
+build/P3.9/ids.jar: OK
+'build/P3.9/java/Bridge$1.class': OK
+'build/P3.9/java/Bridge$Answer.class': OK
+'build/P3.9/java/Bridge$DecisionWatcher.class': OK
+build/P3.9/java/Bridge.class: OK
+build/P3.9/java/Project.class: OK
+'build/P3.9/java/ReplayIds$1.class': OK
+build/P3.9/java/ReplayIds.class: OK
+'build/P3.9/java/Setup$PriorityConstructed.class': OK
+'build/P3.9/java/Setup$QuickCommander.class': OK
+'build/P3.9/java/Setup$QuickConstructed.class': OK
+'build/P3.9/java/Setup$TrainingBot.class': OK
+build/P3.9/java/Setup.class: OK
+playtest: OK
+Makefile: OK
+release-check: OK
+hearth.cpp: OK
+battlelines.hpp: OK
+direct.hpp: OK
+gesture.hpp: OK
+match.hpp: OK
+model.hpp: OK
+network.hpp: OK
+overview.hpp: OK
+priority_controls.hpp: OK
+room.hpp: OK
+table_controls.hpp: OK
+league/casual.py: OK
+league/engine.py: OK
+league/launch.py: OK
+league/priority.py: OK
+league/server.py: OK
+league/test_cast.py: OK
+league/test_casual.py: OK
+league/test_direct.py: OK
+league/test_engine.py: OK
+league/test_flow.py: OK
+league/test_fresh.py: OK
+league/test_gestures.py: OK
+league/test_house.py: OK
+league/test_intent.py: OK
+league/test_launch.py: OK
+league/test_local.py: OK
+league/test_match.py: OK
+league/test_native.py: OK
+league/test_priority.py: OK
+league/test_scenario.py: OK
+league/test_shortcuts.py: OK
+league/test_wire.py: OK
+league/native_driver.cpp: OK
+provider/Bridge.java: OK
+provider/Project.java: OK
+provider/ReplayIds.java: OK
+provider/Setup.java: OK
+provider/cache: OK
+provider/build: OK
+provider/verify_package.py: OK
+provider/test_bridge.py: OK
+PASS P3.9 package and agent asset allowlist
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+PASS SDL priority input, repeat and stale suppression, phase strip, bumper, controller A, early pass, combat confirm, private reorder
+dummy software
+PASS P1 synthetic input and local state
+PASS P1 playtest accepted
+UNVERIFIED physical controller
+Traceback (most recent call last):
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_wire.py", line 302, in <module>
+    league.start()
+    ~~~~~~~~~~~~^^
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_wire.py", line 36, in start
+    assert port.isdigit(), "server did not announce a port"
+           ~~~~~~~~~~~~^^
+AssertionError: server did not announce a port
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_wire.py", line 305, in <module>
+    league.stop()
+    ~~~~~~~~~~~^^
+  File "/home/chrisc/Desktop/Projects/mtg/league/test_wire.py", line 48, in stop
+    assert not (out.strip() or err.strip()), "unexpected server logs, review locally"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: unexpected server logs, review locally
+FAIL release check at line 21

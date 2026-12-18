@@ -1,0 +1,1 @@
+PASS 1 human inputs, 20 decisions, ['ASK', 'PICK_TARGET', 'SELECT'] Player Birch is the winner

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "${1-}" in
+ --priority|--tabletop|--scenario|--rewind|--casual|--life|--hand|--commander|--quick|--humans|--constructed|--two|--three|--four|--lobby|--reset|--restart) exec python3 league/launch.py "$@" ;;
+ *) exec ./build/P3.10/hearth "$@" ;;
+esac

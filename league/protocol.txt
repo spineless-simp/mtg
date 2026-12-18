@@ -1,0 +1,35 @@
+P2.2. Python3 server.py DIR PORT binds 127.0.0.1 HTTPS (openssl generate DIR/cert.pem with IP SAN, key.pem if missing), print actual port flushed on stdout first line. SQLite. POST / JSON {op,...} protocol field v:2 required. Return HTTP 200 JSON errors {error:string}. register {name,password,invite} registers only using server registration secret DIR/register (generated on first startup), login {name,password}, both return {token}. All other ops include token. lobby -> {rooms:[{room:string,capacity:int,names:[string]}]} member rooms only. create {capacity:2..4}, join {invite:string}, view {room:string} and action {room,rev:int,request:string,cmd:string,...} all return full view directly. create auto seats owner, invite returned only to host in view. logout invalidates token.
+View {room,invite?,rev,turn:zero-based active seat,log:last 80 public [actor,message] entries,capacity,me:0-based int,paused:bool,versions:object,seats:[{name,life,deck:int,hand:int,board:[{id:int (0 hidden for others),x:int,y:int,a:0 or 90,down:bool,count:int}],discard:[int],reveal:[int],tokens:int,die:int,ping:null or [targetSeat,x,y,revision]}],hand:[int],choice:int or 0}. choice private top card pending keep/bottom. 40 numbered cards per seat. 
+cmd draw, shuffle, peek, keep, bottom, suspend, resume, roll, pass (active seat only), ping {target,x,y} (target -1 clears), life {delta:+1/-1}, token {delta:+1/-1}, place {id,x,y,a,down:bool} from hand/board (84..1196,145..480), hand {id,index:0..40} from any owned nondeck zone, turn {id}, flip {id}, counter {id,delta:+1/-1}, discard {id}, reveal {id} from hand/board. No undo. Reject actions during own choice except keep/bottom/suspend/resume. Server derives seat from token. No private fields in errors. Use pinned manual free table provider. 
+
+P3.10 provider rooms use the same authorization, request receipts and revision.
+An answer carries cmd=answer, sequence, index and optionally planVersion. Only
+the authenticated actor can answer the exact current prompt. The provider
+classifies genuine priority. A pass is option zero only at such a prompt.
+
+Private commands carry cmd=plan, sequence, context, planVersion, mode and point.
+Read context and version from the authenticated view's priority object. Use
+point="" except for go and stop. Point names are upkeep, draw, main1, combat,
+attackers, blockers, damage, main2, end and turn (End Turn destination only).
+A stop toggles a one-use stop for the next occurrence of the selected step
+this turn or next. stopTurns gives the absolute turn for each stop.
+
+Modes go, these and repeat may answer the current priority prompt. Early
+passes use mode=early on another player's priority with a visible stack.
+An early pass may cross uninterrupted passes with the same public context.
+Modes hold and cancel can revoke future passes even after another answer
+commits. Neither rewinds a decision. Modes full and keep toggle manual control
+and keeping priority after the next cast. Private edits advance only the
+seat's plan version. Shared state advances on committed answers and engine
+decisions. No elapsed time, disconnection or animation can commit an answer.
+
+priority.open marks a genuine priority decision and priority.pass identifies
+the current actor's pass control. prioritySeat contains the engine seat index.
+Only the requesting seat receives its plans and acknowledgments. During spell
+targeting and payment, observers retain their own last committed board.
+
+Each engine view carries plays, a rolling list of up to 48 presentation events
+derived from this seat's committed projections. Each event includes a monotonic
+number, turn, seat, kind, detail and optionally a visible card. Draw and untap
+markers are local to the receiving seat. Never send one seat's stream to another.
+Presentation state and controls are local and do not acknowledge engine choices.

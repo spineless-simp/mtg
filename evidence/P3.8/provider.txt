@@ -1,0 +1,8 @@
+WARNING: Final field cardsDrawnThisTurn in class mage.watchers.common.CardsDrawnThisTurnWatcher has been mutated reflectively by class mage.watchers.Watcher in unnamed module @edf4f36 (file:/home/chrisc/.cache/hearth/xmage-1.4.63V2/mage-1.4.63.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+PASS 1 human inputs, 20 decisions, ['ASK', 'PICK_TARGET', 'SELECT'] Player Cedar is the winner
+WARNING: Final field cardsDrawnThisTurn in class mage.watchers.common.CardsDrawnThisTurnWatcher has been mutated reflectively by class mage.watchers.Watcher in unnamed module @59aa20b3 (file:/home/chrisc/.cache/hearth/xmage-1.4.63V2/mage-1.4.63.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+PASS solo response, cast cancellation, order and priority metadata

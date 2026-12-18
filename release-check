@@ -1,0 +1,53 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+trap 'echo "FAIL release check at line $LINENO" >&2' ERR
+sha256sum -c evidence/P3.10/SHA256SUMS
+python3 -B provider/verify_package.py
+root=$PWD
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/evidence/table.png"; rmdir "$tmp/evidence" "$tmp"' EXIT
+cd "$tmp" 
+mkdir evidence
+if SDL_AUDIODRIVER=dummy SDL_VIDEODRIVER=dummy "$root/build/P3.10/hearth" --test; then
+ echo 'PASS P1 synthetic input and local state'
+else
+ echo 'FAIL P1 automated checks'
+ exit 1
+fi
+cd "$root"
+echo 'PASS P1 playtest accepted'
+echo 'UNVERIFIED physical controller'
+python3 -B league/test_wire.py
+python3 -B league/test_native.py
+python3 -B league/test_launch.py
+python3 -B league/test_fresh.py
+echo 'PASS P2 hands-on playtest accepted'
+echo 'UNVERIFIED cross-device networking'
+python3 -B league/test_casual.py
+python3 -B league/test_house.py
+python3 -B league/test_scenario.py
+python3 -B league/test_match.py
+python3 -B league/test_cast.py
+python3 -B league/test_flow.py
+python3 -B league/test_priority.py
+python3 -B league/test_intent.py
+python3 -B league/test_shortcuts.py
+python3 -B provider/test_bridge.py
+python3 -B league/test_direct.py
+python3 -B league/test_plays.py
+python3 -B league/test_gestures.py
+python3 -B league/test_engine.py
+PYTHONPATH=league python3 -B -c 'from test_engine import exercise; exercise(1,"tabletop",False); exercise(1,"commander",False); exercise(1,"constructed",False)'
+if [[ -f ${XMAGE_ZIP:-/tmp/mtg-engine-p1/mage.zip} ]]; then
+  export PATH="/tmp/mtg-engine-p1/usr/lib/jvm/java-27-openjdk/bin:$PATH"
+  provider/cache "${XMAGE_ZIP:-/tmp/mtg-engine-p1/mage.zip}"
+  bash research/commander/test.sh "${XMAGE_ZIP:-/tmp/mtg-engine-p1/mage.zip}"
+else
+  echo 'UNVERIFIED archive and separate Commander rules audit, set XMAGE_ZIP'
+fi
+echo 'UNVERIFIED P3 hands-on acceptance and decks beyond the training selection'
+echo 'UNVERIFIED P4 inventory and imports'
+echo 'UNVERIFIED P5 historical rules and rewards'
+echo 'UNVERIFIED P6 packages, hardware benchmarks and restore'
+echo 'UNVERIFIED final audit'

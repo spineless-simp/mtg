@@ -1,0 +1,9 @@
+/tmp/mtg-engine-p1/mage.zip: OK
+lib=15
+lib=18
+lib=21
+pending keep reissued after EOF
+Seat1 private hand size 7 keep
+Seat0 private hand size 7 keep
+Seat2 private hand size 7 keep
+winner=Player Seat2 is the winner

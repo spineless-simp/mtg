@@ -1,0 +1,3 @@
+TEST TRANSPORT • direct server dispatch, no network
+PASS native one-use stop, Go to Main 1, direct Ritual, payment guard, bot response and Pass these
+PASS native End Turn stops for attack choice, bot blocks, requested priority before damage

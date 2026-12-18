@@ -1,0 +1,6 @@
+PASS full process recovery at decision 5 with 1 private projections
+PASS tabletop 1 humans 13 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 13 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS constructed 1 humans 43 decisions, Player Birch is the winner

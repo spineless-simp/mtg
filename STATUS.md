@@ -1,0 +1,17 @@
+AWAITING_PLAYTEST P3
+
+P3.10 · December 17. P1 and P2 accepted. Chris wanted visible opponent plays, a clear draw and an explanation of tapped creatures. Stay at P3 pending explicit acceptance. No active runtime goal.
+
+Standing instruction for every hands-on test is to start a fresh game from scratch and give Chris the test conditions and expected behavior before play. Never supply prepared boards, stacked hands, scripted replies or restored games for a hands-on test. Keep those fixtures confined to automated tests. Launch the fresh client when desktop access is available.
+
+Build `build/P3.10/hearth`. Launched one fresh `./playtest --tabletop` on Wayland/OpenGL. Confirmed seven cards, empty boards and zero committed moves at handoff. Relaunch archives the old match. Append `--reset` to omit preference copies.
+
+P3.10 shows opponent plays in order with local Pause, Next and Skip controls, highlights each draw and flags actual untaps. XMage priority remains live during playback. The table can be ahead of the presentation. Native tests over local HTTPS passed exact drawn-card identification, normal untap, ordered bot land and cast, and a live pass with playback paused. See league/LAUNCH.md and evidence/P3.10. The prior P3.2 intermittent constructed mismatch remains unexplained.
+
+Next action is Chris’s P3 hands-on feedback. No automatic advance to P4.
+
+## Work sharing and quota
+
+Chris authorized Antigravity for coding as well as reviews. Delegate bounded source changes early in isolated scratch directories, supplying only necessary sanitized source and interfaces. Never send live game state, credentials, player data, full repositories or assets. Use agy usage and current Codex five-hour telemetry before large batches. At 75% Codex usage, delegate all remaining implementation to Antigravity and reserve Codex for orchestration, reviewing diffs, verification and checkpointing. If either service is unavailable or the reserve is too small to verify another batch, save progress and stop safely. No blanket approvals or unattended restart. Neither assistant is a runtime dependency.
+
+

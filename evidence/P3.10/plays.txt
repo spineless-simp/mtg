@@ -1,0 +1,1 @@
+PASS assisted draw, ordered bot land and cast, Pause/Next/Skip and live pass during playback

@@ -1,0 +1,494 @@
+"""Hearth P2.2 private loopback authority. Run with a dedicated state directory."""
+import casual
+import ctypes as c
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import priority
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = dict(protocol=2, engine='manual-1', deck='numbers-40-v1',
+               catalog='numbers-v1', rules='free-1', reward='none-1')
+random = secrets.SystemRandom()
+sodium = c.CDLL('libsodium.so')
+if sodium.sodium_init() < 0:
+    raise RuntimeError('Cannot initialize libsodium')
+sodium.crypto_pwhash_str_alg.argtypes = [
+    c.c_char_p, c.c_char_p, c.c_ulonglong, c.c_ulonglong, c.c_size_t, c.c_int]
+sodium.crypto_pwhash_str_verify.argtypes = [c.c_char_p, c.c_char_p, c.c_ulonglong]
+auth_lock = threading.Lock()
+
+
+class Reject(Exception):
+    pass
+
+
+def check(ok, why='Invalid request'):
+    if not ok:
+        raise Reject(why)
+
+
+def integer(q, key, lo, hi):
+    n = q.get(key)
+    check(type(n) is int and lo <= n <= hi)
+    return n
+
+
+def string(q, key, limit=128):
+    s = q.get(key)
+    check(type(s) is str and 0 < len(s) <= limit)
+    s.encode()
+    return s
+
+
+def fields(q, keys):
+    check(set(q) == set(keys.split()))
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).digest()
+
+
+def authenticate(db, q):
+    register = q['op'] == 'register'
+    fields(q, 'op v name password invite' if register else 'op v name password')
+    name = string(q, 'name', 24)
+    check(re.fullmatch('[A-Za-z0-9_-]+', name), 'Use letters, digits, _ or -')
+    password = string(q, 'password', 256).encode()
+    check(8 <= len(password) <= 256, 'Use 8 to 256 password bytes')
+    with auth_lock:
+        if register:
+            check(secrets.compare_digest(string(q, 'invite').encode(), registration),
+                  'Invalid registration code')
+            out = c.create_string_buffer(sodium.crypto_pwhash_strbytes())
+            check(sodium.crypto_pwhash_str_alg(
+                out, password, len(password), sodium.crypto_pwhash_opslimit_interactive(),
+                sodium.crypto_pwhash_memlimit_interactive(),
+                sodium.crypto_pwhash_alg_argon2id13()) == 0, 'Password service unavailable')
+            inserted = db.execute('INSERT OR IGNORE INTO users VALUES (?,?)',
+                                  (name, out.value))
+            check(inserted.rowcount, 'Name unavailable')
+        else:
+            row = db.execute('SELECT hash FROM users WHERE name=?', (name,)).fetchone()
+            check(row and sodium.crypto_pwhash_str_verify(row[0], password,
+                                                        len(password)) == 0,
+                  'Invalid credentials')
+        token = secrets.token_urlsafe(32)
+        db.execute('INSERT INTO sessions VALUES (?,?,?)',
+                   (digest(token), name, int(time.time()) + 86400))
+        return dict(token=token)
+
+
+def seat(name, settings=None):
+    deck = list(range(1, 41))
+    random.shuffle(deck)
+    settings = settings or dict(hand=7, life=40)
+    n = settings['hand']
+    return dict(name=name, deck=deck[n:], hand=deck[:n], life=settings['life'], tokens=0,
+                die=0, ping=None, choice=0, board=[], discard=[], reveal=[])
+
+
+def project(state, name):
+    seats = state['seats']
+    me = next((i for i, p in enumerate(seats) if p['name'] == name), None)
+    check(me is not None, 'Room unavailable')
+    view = {k: state[k] for k in ('room', 'rev', 'capacity', 'paused', 'versions')}
+    if 'engine' in state:
+        e=state['engine']
+        result=dict(view,me=me,engine=e['status'],format=e['format'],quick=e['quick'],humans=e['humans'])
+        if e['views']:
+            # Only the authenticated player's projection crosses the wire.
+            if me<len(e['views']):
+                result.update(e['views'][me])
+            if e['status']!='Ready' or state['paused']:
+                result.pop('prompt',None)
+        else:
+            result.update(seats=[],actor=-1,sequence=0)
+        result['prioritySeat']=result.get('priority',-1)
+        result['priority']=priority.view(e,me)
+        if state['paused']:
+            result['priority'].update(open=False, **{'pass':False})
+        return result
+    if 'casual' in state:
+        view['casual'] = casual.project(state)
+    view.update(turn=state['turn'], log=state['log'], me=me, seats=[], hand=seats[me]['hand'], choice=seats[me]['choice'])
+    if me == 0:
+        view['invite'] = state['invite']
+    for i, p in enumerate(seats):
+        public = {k: p[k] for k in ('name', 'life', 'tokens', 'die', 'ping',
+                                     'discard', 'reveal')}
+        public.update(deck=len(p['deck']), hand=len(p['hand']), board=[])
+        for piece in p['board']:
+            shown = {k: piece[k] for k in ('x', 'y', 'a', 'down', 'count')}
+            shown['id'] = piece['id'] if i == me or not piece['down'] else 0
+            public['board'].append(shown)
+        view['seats'].append(public)
+    return view
+
+
+PARAMS = dict.fromkeys('draw shuffle peek keep bottom suspend resume roll pass'.split(), '')
+PARAMS.update(ping='target x y', life='delta', token='delta', place='id x y a down',
+              hand='id index', turn='id', flip='id', counter='id delta',
+              discard='id', reveal='id')
+
+
+def change(state, p, q):
+    cmd = string(q, 'cmd')
+    check(cmd in PARAMS)
+    fields(q, 'v op token room rev request cmd ' + PARAMS[cmd])
+    if cmd in ('suspend', 'resume'):
+        check(state['paused'] == (cmd == 'resume'), 'Already in that state')
+        state['paused'] = cmd == 'suspend'
+        return
+    check(not state['paused'], 'Table suspended')
+    check(bool(p['choice']) == (cmd in ('keep', 'bottom')), 'Check pending choice')
+    deck, hand, board = p['deck'], p['hand'], p['board']
+    if 'delta' in q:
+        delta = integer(q, 'delta', -1, 1)
+        check(delta)
+    if cmd == 'pass':
+        check(state['seats'][state['turn']] is p, 'Only the active player can pass')
+        check(len(state['seats']) > 1, 'Waiting for a second player')
+        state['turn'] = (state['turn'] + 1) % len(state['seats'])
+    elif cmd in ('draw', 'peek'):
+        check(deck, 'Empty deck')
+        if cmd == 'draw':
+            hand.append(deck.pop())
+        else:
+            p['choice'] = deck[-1]
+    elif cmd in ('keep', 'bottom'):
+        if cmd == 'bottom':
+            deck.insert(0, deck.pop())
+        p['choice'] = 0
+    elif cmd == 'shuffle':
+        random.shuffle(deck)
+    elif cmd == 'roll':
+        p['die'] = random.randint(1, 6)
+    elif cmd == 'ping':
+        target = integer(q, 'target', -1, len(state['seats']) - 1)
+        p['ping'] = None if target == -1 else [
+            target, integer(q, 'x', 0, 1280), integer(q, 'y', 0, 800), state['rev'] + 1]
+    elif cmd == 'life':
+        p['life'] += delta
+        check(abs(p['life']) <= 9999)
+    elif cmd == 'token':
+        p['tokens'] += delta
+        check(0 <= p['tokens'] <= 999)
+    else:
+        card = integer(q, 'id', 1, 40)
+        piece = next((b for b in board if b['id'] == card), None)
+        if cmd in ('counter', 'turn', 'flip'):
+            check(piece, 'Select your own permanent')
+            if cmd == 'counter':
+                piece['count'] += delta
+                check(0 <= piece['count'] <= 999)
+            elif cmd == 'turn':
+                piece['a'] = 90 - piece['a']
+            else:
+                piece['down'] = not piece['down']
+            return
+        if piece:
+            board.remove(piece)
+        elif card in hand:
+            hand.remove(card)
+        elif cmd == 'hand' and card in p['discard']:
+            p['discard'].remove(card)
+        elif cmd == 'hand' and card in p['reveal']:
+            p['reveal'].remove(card)
+        else:
+            raise Reject('Card unavailable')
+        if cmd == 'place':
+            check(type(q['down']) is bool)
+            angle = integer(q, 'a', 0, 90)
+            check(angle in (0, 90))
+            board.append(dict(id=card, x=integer(q, 'x', 84, 1196),
+                              y=integer(q, 'y', 145, 480), down=q['down'],
+                              a=angle, count=piece['count'] if piece else 0))
+        elif cmd == 'hand':
+            hand.insert(integer(q, 'index', 0, 40), card)
+        else:
+            p[cmd].append(card)
+
+
+def record(state, name, message):
+    # Never interpolate request bodies, private zones, card IDs or decisions.
+    if message:
+        state['log'].append([name, message])
+        state['log'] = state['log'][-80:]
+
+
+def public_action(state, p, q):
+    cmd = q['cmd']
+    if 'engine' in state:
+        if cmd in ('suspend','resume'):
+            change(state,p,q)
+            return True
+        e=state['engine']
+        # Hold/cancel can only revoke permission. Honor them at the next
+        # uncommitted opportunity, even if another pass beat the packet.
+        revoke=cmd=='plan' and q.get('mode') in ('hold','cancel','stop')
+        available=e['status']=='Ready' or (revoke and e['status']=='Resolving')
+        check(available and not state['paused'],'Decision unavailable')
+        seat_id=state['seats'].index(p)
+        check(0<=seat_id<len(e['views']),'Decision unavailable')
+        v=e['views'][seat_id]
+        priority.ensure(e)
+        if cmd=='plan':
+            fields(q,'op v room token request rev cmd sequence context planVersion mode point')
+            mode=string(q,'mode',16)
+            pt=q.get('point')
+            check(type(pt) is str and len(pt)<=32,'Invalid point')
+            pt.encode()
+            if mode not in ('go','stop'):
+                check(pt=='','Invalid point')
+            d=e.get('decision',{})
+            ctx=string(q,'context',128)
+            check(revoke or ctx==d.get('context',''),'Stale context')
+            plan_ver=integer(q,'planVersion',0,2**31-1)
+            current_version=e['plans'][seat_id]['version']
+            # A Hold queued immediately behind Go may predate its private
+            # acknowledgement. It can only remove authority to pass.
+            check(plan_ver==current_version or (mode=='hold' and plan_ver<current_version),
+                  'Stale plan version')
+            seq=integer(q,'sequence',1,2**31-1)
+            if revoke:
+                check(seq<=v['sequence'],'Stale decision')
+            elif mode=='early':
+                check(d['first']<=seq<=v['sequence'] and v['sequence']==len(e['journal'])+1,'Stale decision')
+            else:
+                check(seq==v['sequence']==len(e['journal'])+1,'Stale decision')
+            if priority.plan(e,seat_id,mode,pt,check):
+                check(v['actor']==seat_id and 'prompt' in v,'Not your decision')
+                e.pop('drawFrom',None)
+                e['journal'].append({'seat':seat_id,'sequence':v['sequence'],'index':0})
+                e['status']='Resolving'
+                return True
+            return False
+        keys='op v room token request rev cmd sequence index'
+        if 'planVersion' in q:
+            check(integer(q,'planVersion',0,2**31-1)==e['plans'][seat_id]['version'],'Stale plan version')
+            keys+=' planVersion'
+        fields(q,keys)
+        check(cmd=='answer','Invalid command')
+        check(v['actor']==seat_id and 'prompt' in v,'Not your decision')
+        seq=integer(q,'sequence',1,2**31-1)
+        check(seq==v['sequence']==len(e['journal'])+1,'Stale decision')
+        idx=integer(q,'index',0,len(v['prompt']['options'])-1)
+        priority.manual(e,seat_id,idx)
+        priority.note_answer(e,seat_id,seq,idx)
+        e['journal'].append({'seat':seat_id,'sequence':seq,'index':idx})
+        e['status']='Resolving'
+        return True
+    old_hand = len(p['hand'])
+    change(state, p, q)
+    messages = {
+        'draw': 'Drew a card', 'roll': f"Rolled a {p['die']}",
+        'life': f"Life now {p['life']}", 'token': f"Tokens now {p['tokens']}",
+        'turn': 'Turned a card', 'flip': 'Flipped a card',
+        'discard': 'Discarded a card', 'reveal': 'Revealed a card',
+        'suspend': 'Suspended the table', 'resume': 'Resumed the table',
+        'pass': 'Passed the turn',
+    }
+    if cmd == 'place' and len(p['hand']) < old_hand:
+        messages[cmd] = 'Played face down' if q['down'] else 'Played a card'
+    if cmd == 'hand' and len(p['hand']) > old_hand:
+        messages[cmd] = 'Returned a card to hand'
+    if cmd == 'counter':
+        messages[cmd] = 'Added a counter' if q['delta'] > 0 else 'Removed a counter'
+    if cmd == 'ping' and p['ping']:
+        messages[cmd] = 'Pinged ' + state['seats'][q['target']]['name'][:14]
+    record(state, p['name'], messages.get(cmd))
+
+
+def dispatch(db, q):
+    check(type(q) is dict)
+    check(type(q.get('v')) is int and q['v'] == VERSION['protocol'],
+          'Protocol mismatch. Use Hearth P2.2')
+    op = string(q, 'op')
+    if op in ('register', 'login'):
+        return authenticate(db, q)
+    if op not in ('view', 'lobby'):
+        db.execute('BEGIN IMMEDIATE')
+    token = digest(string(q, 'token'))
+    user = db.execute('SELECT name FROM sessions WHERE id=? AND expires>?',
+                      (token, int(time.time()))).fetchone()
+    check(user, 'Sign in again')
+    name = user[0]
+    if op == 'logout':
+        db.execute('DELETE FROM sessions WHERE id=?', (token,))
+        return dict(ok=True)
+    if op == 'lobby':
+        fields(q, 'v op token')
+        rooms = []
+        for row, in db.execute('SELECT state FROM rooms JOIN members USING(room) WHERE name=?',
+                               (name,)):
+            s = json.loads(row)
+            rooms.append(dict(room=s['room'], capacity=s['capacity'],
+                              names=[p['name'] for p in s['seats']]))
+        return dict(rooms=rooms)
+    if op == 'create':
+        settings = None
+        if 'life' in q:
+            fields(q, 'v op token capacity life hand')
+            settings = dict(life=integer(q,'life',1,99), hand=integer(q,'hand',1,10))
+        else:
+            fields(q, 'v op token capacity')
+        room, invite = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
+        s = dict(room=room, invite=invite, capacity=integer(q, 'capacity', 2, 4),
+                 turn=0, log=[[name, "Opened the table"]], seats=[seat(name,settings)], versions=VERSION, paused=False, rev=1)
+        if settings:
+            s['casual'] = settings
+            record(s,name,f"Casual · {settings['life']} life · {settings['hand']} cards")
+        db.execute('INSERT INTO rooms VALUES (?,?,?)', (room, invite, json.dumps(s)))
+        db.execute('INSERT INTO members VALUES (?,?)', (room, name))
+        return project(s, name)
+    if op == 'join':
+        fields(q, 'v op token invite')
+        row = db.execute('SELECT state FROM rooms WHERE invite=?',
+                         (string(q, 'invite'),)).fetchone()
+    else:
+        row = db.execute('SELECT state FROM rooms JOIN members USING(room) WHERE room=? AND name=?',
+                         (string(q, 'room'), name)).fetchone()
+    check(row, 'Room unavailable')
+    s = json.loads(row[0])
+    if 'engine' in s:
+        check(op in ('view','action'), 'Provider seats locked')
+        check(s['versions']['protocol']==VERSION['protocol'],'Table version mismatch')
+    else:
+        check(s['versions']==VERSION,'Table version mismatch')
+    # P2.1 rooms keep their seats and cards. Old markers must not chime.
+    s.setdefault('turn', 0)
+    s.setdefault('log', [])
+    for participant in s['seats']:
+        participant.pop('point', None)
+        participant.setdefault('ping', None)
+    room = s['room']
+    if op == 'join':
+        if any(p['name'] == name for p in s['seats']):
+            return project(s, name)
+        check(len(s['seats']) < s['capacity'], 'Room full')
+        check(not s['paused'], 'Table suspended')
+        db.execute('INSERT INTO members VALUES (?,?)', (room, name))
+        s.pop('undo',None)
+        s['seats'].append(seat(name,s.get('casual')))
+        record(s, name, 'Joined the table')
+    elif op == 'action':
+        request = string(q, 'request')
+        accepted = db.execute('INSERT OR IGNORE INTO receipts VALUES (?,?,?)',
+                              (room, name, request))
+        check(accepted.rowcount, 'Duplicate request')
+        p = next(p for p in s['seats'] if p['name'] == name)
+        cmd = string(q,'cmd')
+        rev = integer(q, 'rev', 0, 2**63 - 1)
+        if 'engine' in s and cmd == 'plan' and q.get('mode') in ('early','hold','cancel','stop'):
+            check(rev <= s['rev'], 'Stale view. Try again')
+        else:
+            check(rev == s['rev'], 'Stale view. Try again')
+        if 'casual' in s:
+            if cmd in ('request_undo','approve_undo','reject_undo'):
+                fields(q,'v op token room rev request cmd')
+            casual.apply(s,p,q,public_action,record,check)
+        else:
+            if public_action(s,p,q) is False:
+                db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+                return project(s, name)
+    else:
+        check(op == 'view')
+        fields(q, 'v op token room')
+        return project(s, name)
+    s['rev'] += 1
+    db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+    return project(s, name)
+
+
+class API(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    disable_nagle_algorithm = True  # Small TLS headers and bodies should arrive together.
+
+    def log_message(self, *args):
+        pass  # Never emit client-controlled URLs, token material or private payloads.
+
+    def do_POST(self):
+        try:
+            self.close_connection = True
+            check(self.path == '/' and 'Transfer-Encoding' not in self.headers)
+            check(len(self.headers.get_all('Content-Length', [])) == 1)
+            length = int(self.headers['Content-Length'])
+            check(0 < length <= 8192)
+            body = self.rfile.read(length)
+            self.close_connection = self.headers.get('Connection', '').lower() == 'close'
+            with closing(sqlite3.connect(database)) as db, db:
+                result = dispatch(db, json.loads(body))
+        except Reject as exc:
+            result = dict(error=str(exc))
+        except (ValueError, KeyError, RecursionError):
+            result = dict(error='Invalid request')
+        except sqlite3.Error:
+            result = dict(error='Storage unavailable')
+        data = json.dumps(result, separators=(',', ':')).encode()
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Server(ThreadingHTTPServer):
+    def finish_request(self, request, address):
+        request.settimeout(12)
+        try:
+            with self.context.wrap_socket(request, server_side=True) as sock:
+                super().finish_request(sock, address)
+        except (ssl.SSLError, ConnectionError, TimeoutError):
+            pass  # Client went away. A committed transaction still stands.
+
+
+def initialize(root):
+    global database, registration
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    database = root / 'league.sqlite'
+    secret = root / 'register'
+    if not secret.exists():
+        with secret.open('x') as f:
+            f.write(secrets.token_urlsafe(24))
+    registration = secret.read_bytes().strip()
+    cert, key = root / 'cert.pem', root / 'key.pem'
+    if not cert.exists() and not key.exists():
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec',
+                        '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+                        '-days', '365', '-subj', '/CN=Hearth',
+                        '-addext', 'subjectAltName=IP:127.0.0.1',
+                        '-out', cert, '-keyout', key], check=True, stderr=subprocess.DEVNULL)
+    with closing(sqlite3.connect(database)) as db:
+        db.executescript("""
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, hash BLOB);
+            CREATE TABLE IF NOT EXISTS sessions(id BLOB PRIMARY KEY, name TEXT, expires INTEGER);
+            CREATE TABLE IF NOT EXISTS rooms(room TEXT PRIMARY KEY, invite TEXT UNIQUE, state TEXT);
+            CREATE TABLE IF NOT EXISTS members(room TEXT, name TEXT, PRIMARY KEY(room,name));
+            CREATE TABLE IF NOT EXISTS receipts(room TEXT, name TEXT, request TEXT,
+                                                PRIMARY KEY(room,name,request));
+        """)
+    return cert, key
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    cert, key = initialize(sys.argv[1])
+    with Server(('127.0.0.1', int(sys.argv[2])), API) as server:
+        server.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.context.load_cert_chain(cert, key)
+        print(server.server_port, flush=True)
+        server.serve_forever()

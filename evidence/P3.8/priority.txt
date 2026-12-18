@@ -1,0 +1,11 @@
+TEST TRANSPORT • direct server dispatch, no network
+PASS real legal response held for 30s without polling or a deadline
+PASS A casts, B passes, C responds without targets, A and B get fresh priority, B targets in response, targeting replay, stale requests rejected
+PASS tabletop End Turn reaches next turn with zero intermediate clicks
+PASS Keep priority and simultaneous private early passes, consumed in engine order
+PASS Keep priority and simultaneous private early passes, consumed in engine order
+PASS crowded landfall these_requests=3 these_passes=0 baseline_full_passes=6 mandatory=(2,2) elapsed_s=(0.225,0.231) timer_wait_s=0
+PASS non-actor go broken when new trigger enters stack
+PASS third-seat blockers stop reached before damage with private projections intact
+PASS private plan toggles, hold/cancel, rev isolation, and early context verified
+ALL PRIORITY PROOFS PASSED
