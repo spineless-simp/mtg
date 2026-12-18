@@ -1,0 +1,4 @@
+interval_ms mean, median, p95, p99, worst 1.191 0.967 2.213 2.894 11.503
+FPS mean 839.9, slowest 1% 222.8, intervals > 8.33 ms 1
+cpu_submit_ms mean, median, p95, p99, worst 0.017 0.012 0.03 0.066 2.643
+gpu_ms mean, median, p95, p99, worst 0.913 0.738 1.943 2.131 3.048

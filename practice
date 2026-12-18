@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+make -s -f ux1.mk
+export HEARTH_FACES="${HEARTH_FACES:-$HOME/.cache/hearth/ux1-faces}"
+if [ "$HEARTH_FACES" = "$HOME/.cache/hearth/ux1-faces" ]; then
+  python3 -B ux/faces.py || echo "Using available offline cards" >&2
+fi
+mkdir -p evidence/UX1
+exec ./build/UX1/hearth "$@"

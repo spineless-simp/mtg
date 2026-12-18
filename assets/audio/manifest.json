@@ -1,0 +1,158 @@
+{
+  "source": "https://opengameart.org/content/54-casino-sound-effects-cards-dice-chips",
+  "archive": "https://opengameart.org/sites/default/files/kenney_casino-audio.zip",
+  "archive_sha256": "f36250766ac5bc378c13708ddf12a23a8e54a3251f8d482c7536e51b5dbafa18",
+  "collection": "Casino Audio 1.1",
+  "creator": "Kenney Vleugels (Kenney.nl)",
+  "license": "CC0-1.0",
+  "terms": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "attribution_required": false,
+  "redistribution_permitted": true,
+  "modifications": "FFmpeg decode to 48 kHz mono PCM16, crop to millisecond range, 3 ms fade in, 25 ms fade out, peak level 0.80.",
+  "assets": [
+    {
+      "id": "card-slide-1",
+      "cue": "pickup",
+      "original": "Audio/card-slide-1.ogg",
+      "source_sha256": "006cf9822d15d7063f8899e56041f41646df30adb6fbd8b974ee5d5420012690",
+      "trim_ms": [
+        140,
+        275
+      ],
+      "path": "assets/audio/card-slide-1.wav",
+      "sha256": "65e49fb0b026dddaaf40a548d633fd77c51ff150f90169c323503fd92ec57707"
+    },
+    {
+      "id": "card-slide-2",
+      "cue": "pickup",
+      "original": "Audio/card-slide-2.ogg",
+      "source_sha256": "e674a1679ec87b507047fe012d068ad2c412125f56186f0e732684705c2a6888",
+      "trim_ms": [
+        52,
+        186
+      ],
+      "path": "assets/audio/card-slide-2.wav",
+      "sha256": "fa4f9afa34973dafa2a0c04e3b93b2213bec3dc5fbd875b62f7d4597432d341d"
+    },
+    {
+      "id": "card-place-1",
+      "cue": "place",
+      "original": "Audio/card-place-1.ogg",
+      "source_sha256": "d8f26c33a665dcbdcc6f632f6050bc9dd548feb0d4942d4547615926d3926810",
+      "trim_ms": [
+        121,
+        283
+      ],
+      "path": "assets/audio/card-place-1.wav",
+      "sha256": "cf933a7b7aaff582f3e4aa4d585577afd673bfe32fa3a171f90ef43b9bd799bd"
+    },
+    {
+      "id": "card-place-2",
+      "cue": "place",
+      "original": "Audio/card-place-2.ogg",
+      "source_sha256": "903d5050718595e87864dd755643b476ab1a5533080dcc2dddc72570d33ba9f8",
+      "trim_ms": [
+        135,
+        311
+      ],
+      "path": "assets/audio/card-place-2.wav",
+      "sha256": "ba740f7f3a46d63f09b96dce30f72b4c86c53bc7275d3de772154a3bb656b609"
+    },
+    {
+      "id": "card-slide-7",
+      "cue": "draw",
+      "original": "Audio/card-slide-7.ogg",
+      "source_sha256": "bda2040194f43484d03ee3c65ed6fff57251882ea7227abce4214bfa30bf2705",
+      "trim_ms": [
+        160,
+        458
+      ],
+      "path": "assets/audio/card-slide-7.wav",
+      "sha256": "c180688fd1178eb8df4ca9719ca441d1b4ce4500fe9333d28f5bef196f55f8e6"
+    },
+    {
+      "id": "card-slide-8",
+      "cue": "draw",
+      "original": "Audio/card-slide-8.ogg",
+      "source_sha256": "95d9aa26f8c63af9934f27a8e3b7e9b583f177640f0bbd6982f12dba52b9ae6b",
+      "trim_ms": [
+        210,
+        397
+      ],
+      "path": "assets/audio/card-slide-8.wav",
+      "sha256": "eb4fae1c81bafb9ff6d6eaa35c1b6bbd74b5e8e5c3933133ac9f9b93500073d0"
+    },
+    {
+      "id": "card-shove-3",
+      "cue": "tap",
+      "original": "Audio/card-shove-3.ogg",
+      "source_sha256": "399520d483a1466fcaa850b9c407b4edbd5c7f0cbdf17e84dea12e9636326d0d",
+      "trim_ms": [
+        110,
+        370
+      ],
+      "path": "assets/audio/card-shove-3.wav",
+      "sha256": "591d56ee2dc46f5060efd08dbc619af62d6d0d7f2ccc216a69bfff7b16cbeb2e"
+    },
+    {
+      "id": "card-shove-4",
+      "cue": "tap",
+      "original": "Audio/card-shove-4.ogg",
+      "source_sha256": "0a1ad3a2f16bd2ed73349e6342426ca7a59a6e26b7e26e36d51d51c2c2349d6f",
+      "trim_ms": [
+        189,
+        409
+      ],
+      "path": "assets/audio/card-shove-4.wav",
+      "sha256": "47b9684ae894f60c6636e51cd711b1f228e87a24638c80668cb825e37ac163ca"
+    },
+    {
+      "id": "card-slide-5",
+      "cue": "untap",
+      "original": "Audio/card-slide-5.ogg",
+      "source_sha256": "8638ab0c17f029aded0e27a4f9b9bb9f8c621b19a6e9975e855cb40ea63e2201",
+      "trim_ms": [
+        103,
+        261
+      ],
+      "path": "assets/audio/card-slide-5.wav",
+      "sha256": "ff9710de27165a99e4ac4c7fe17672a395fbeb869ebaf2e7fa599e89d4888fb5"
+    },
+    {
+      "id": "card-slide-6",
+      "cue": "untap",
+      "original": "Audio/card-slide-6.ogg",
+      "source_sha256": "be85da181ac879c20cb667d0f9f156dbdc236d3751737ad27359a15e946430a0",
+      "trim_ms": [
+        130,
+        298
+      ],
+      "path": "assets/audio/card-slide-6.wav",
+      "sha256": "22f7ff9a2e8e1443aa949218c7d93e0a4c49faaf1a307ad97b72439187905598"
+    },
+    {
+      "id": "card-shuffle",
+      "cue": "shuffle",
+      "original": "Audio/card-shuffle.ogg",
+      "source_sha256": "96c84883a30845ede723a4cf2e8369e9837e7dd4e0d4eb0212b0a7ed21b0f544",
+      "trim_ms": [
+        127,
+        787
+      ],
+      "path": "assets/audio/card-shuffle.wav",
+      "sha256": "1e0ef33f890e2a9aa78f87b9564f43b1eaed11928c174cf4b5a6a669356286de"
+    },
+    {
+      "id": "card-fan-1",
+      "cue": "deal",
+      "original": "Audio/card-fan-1.ogg",
+      "source_sha256": "7a9758ccad8899baef1b9f60b4064e4baa724a548293832fdaea07e6e07e638d",
+      "trim_ms": [
+        4,
+        663
+      ],
+      "path": "assets/audio/card-fan-1.wav",
+      "sha256": "e7518c6ebaf869efd1c5b4bf16ddab869bb735ddec6db39ecaf935d1d766381d"
+    }
+  ]
+}

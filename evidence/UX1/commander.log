@@ -1,0 +1,11 @@
+PASS partners + 98 basics accepted=true
+PASS too few accepted=false
+PASS too many accepted=false
+PASS off-color basic accepted=false
+PASS duplicate spell accepted=false
+PASS banned Black Lotus accepted=false
+PASS three-seat opening, 40 life, seven cards after free mulligan, two partners per command zone
+PASS accepted and declined hand replacement
+PASS independent 0/2/4 taxes and hand cast excluded
+PASS per-partner and per-opponent combat damage, noncombat excluded
+PASS controller change and 21 damage eliminates only target

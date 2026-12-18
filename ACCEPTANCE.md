@@ -69,3 +69,13 @@ Chris requires fresh games and explicit test conditions for every hands-on playt
 | Fresh launch | fresh.txt and keep.png. A separate Wayland/OpenGL client launched a new shuffled game at the opening choice with no moves committed. |
 
 The table stays live during the presentation. The play sequence can run behind the current board. Only visible events at the provider’s decision boundaries are reconstructed. P3 remains open for Chris’s feedback.
+
+## UX1 · AWAITING_PLAYTEST
+
+| Requirement | Evidence | Open |
+| --- | --- | --- |
+| Fresh 3D practice with official faces | `./practice`, private cache manifest, local evidence/UX1/*.png | Visual and sound approval |
+| Live interactions and audio | evidence/UX1/practice.log, ux/control_test.cpp, tests/card_audio.cpp | Physical gamepad |
+| Unchanged rules, privacy and recovery | evidence/UX1/regression.log, recovery.log and commander.log | Network presentation in UX2, unavailable archive |
+| Frame pacing | evidence/UX1/frames.csv and timing.txt, methodology in UX.md | Sustained stress, Deck and Windows |
+| Collections and rewards | P4/P5 absent in supplied source | Cannot verify yet |

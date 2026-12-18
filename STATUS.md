@@ -1,3 +1,9 @@
+AWAITING_PLAYTEST UX1
+
+December 17 · Current presentation gate. Run `./practice` for the fresh standalone native practice table. R deals again. Prior P3 acceptance remains pending. No explicit UX1 feedback yet beyond the requirement for official Scryfall faces, now integrated. No automatic advance. See UX.md for measurements, controls, known issues and resumption. Resume only on Chris’s explicit instruction, addressing any requested changes at UX1 first. No active runtime goal was present.
+
+## Previous project checkpoint
+
 AWAITING_PLAYTEST P3
 
 P3.10 · December 17. P1 and P2 accepted. Chris wanted visible opponent plays, a clear draw and an explanation of tapped creatures. Stay at P3 pending explicit acceptance. No active runtime goal.

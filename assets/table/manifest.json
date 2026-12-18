@@ -1,0 +1,47 @@
+[
+  {
+    "id": "brown_leather_Diffuse",
+    "creator": [
+      "Rob Tuytel"
+    ],
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_leather/brown_leather_albedo_2k.jpg",
+    "page": "https://polyhaven.com/a/brown_leather",
+    "license": "CC0-1.0",
+    "terms": "https://polyhaven.com/license",
+    "attribution": "optional",
+    "redistribution": true,
+    "modifications": "none; runtime tint and lighting",
+    "path": "assets/table/brown_leather_Diffuse.jpg",
+    "sha256": "b0de2403a31efa31e501b0028c0bd8e504d5bd6318f4a5ce90c550c3067f96d8"
+  },
+  {
+    "id": "brown_leather_nor_gl",
+    "creator": [
+      "Rob Tuytel"
+    ],
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/brown_leather/brown_leather_nor_gl_2k.jpg",
+    "page": "https://polyhaven.com/a/brown_leather",
+    "license": "CC0-1.0",
+    "terms": "https://polyhaven.com/license",
+    "attribution": "optional",
+    "redistribution": true,
+    "modifications": "none; runtime tint and lighting",
+    "path": "assets/table/brown_leather_nor_gl.jpg",
+    "sha256": "3386277290af50b4d464dc9a9f195bbf8dd6f137b9ae0274552397d2f0135c98"
+  },
+  {
+    "id": "rosewood_veneer1_Diffuse",
+    "creator": [
+      "Jenelle van Heerden"
+    ],
+    "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/rosewood_veneer1/rosewood_veneer1_diff_2k.jpg",
+    "page": "https://polyhaven.com/a/rosewood_veneer1",
+    "license": "CC0-1.0",
+    "terms": "https://polyhaven.com/license",
+    "attribution": "optional",
+    "redistribution": true,
+    "modifications": "none; runtime tint and lighting",
+    "path": "assets/table/rosewood_veneer1_Diffuse.jpg",
+    "sha256": "4aae1766165d5058ae0311d94d53fb0d5c7cb55d3314916e801b9505cf34ed8e"
+  }
+]

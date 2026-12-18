@@ -2,3 +2,4 @@
 __pycache__/
 *.pyc
 build/UX*/
+evidence/UX1/*.png

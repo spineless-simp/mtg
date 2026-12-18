@@ -1,0 +1,150 @@
+build/P3.10/hearth: OK
+build/P3.10/ids.jar: OK
+'build/P3.10/java/Bridge$1.class': OK
+'build/P3.10/java/Bridge$Answer.class': OK
+'build/P3.10/java/Bridge$DecisionWatcher.class': OK
+build/P3.10/java/Bridge.class: OK
+build/P3.10/java/Project.class: OK
+'build/P3.10/java/ReplayIds$1.class': OK
+build/P3.10/java/ReplayIds.class: OK
+'build/P3.10/java/Setup$PriorityConstructed.class': OK
+'build/P3.10/java/Setup$QuickCommander.class': OK
+'build/P3.10/java/Setup$QuickConstructed.class': OK
+'build/P3.10/java/Setup$TrainingBot.class': OK
+build/P3.10/java/Setup.class: OK
+playtest: OK
+Makefile: OK
+release-check: OK
+hearth.cpp: OK
+battlelines.hpp: OK
+direct.hpp: OK
+gesture.hpp: OK
+match.hpp: OK
+model.hpp: OK
+network.hpp: OK
+overview.hpp: OK
+play_view.hpp: OK
+priority_controls.hpp: OK
+room.hpp: OK
+table_controls.hpp: OK
+league/casual.py: OK
+league/engine.py: OK
+league/launch.py: OK
+league/plays.py: OK
+league/priority.py: OK
+league/server.py: OK
+league/test_cast.py: OK
+league/test_casual.py: OK
+league/test_direct.py: OK
+league/test_engine.py: OK
+league/test_flow.py: OK
+league/test_fresh.py: OK
+league/test_gestures.py: OK
+league/test_house.py: OK
+league/test_intent.py: OK
+league/test_launch.py: OK
+league/test_local.py: OK
+league/test_match.py: OK
+league/test_native.py: OK
+league/test_plays.py: OK
+league/test_priority.py: OK
+league/test_scenario.py: OK
+league/test_shortcuts.py: OK
+league/test_wire.py: OK
+league/native_driver.cpp: OK
+provider/Bridge.java: OK
+provider/Project.java: OK
+provider/ReplayIds.java: OK
+provider/Setup.java: OK
+provider/cache: OK
+provider/build: OK
+provider/verify_package.py: OK
+provider/test_bridge.py: OK
+PASS P3.10 package and agent asset allowlist
+PASS mid-deal intensity switch without position jump
+PASS five motion modes, pointer lock, release, settle, frame subdivision and redirection
+PASS deal, drag, retarget, turn, inspect, cancel, undo, reorder, draw during shuffle, exhaustion, redeal
+PASS mouse pile and cancel, virtual gamepad inspect, cancel, pick, move, drop, turn, undo, draw
+PASS SDL priority input, repeat and stale suppression, phase strip, bumper, controller A, early pass, combat confirm, private reorder
+dummy software
+PASS P1 synthetic input and local state
+PASS P1 playtest accepted
+UNVERIFIED physical controller
+PASS pinned TLS, private signup, login checks, protocol mismatch
+PASS two, three and four seats, invitation capacity and unrelated rooms
+PASS authorized turn rotation and identical public event logs
+PASS per-account ownership, invalid actions and seat impersonation rejected
+PASS cross-seat request reuse exposes only the caller's own projection
+PASS stale, future and duplicate messages, competing writers ordered once
+PASS exact response allowlists, face-down redaction, hand and public zones, counters, tokens, dice and pings
+PASS logout and seat reclaim, pending choices, suspended hard restart, duplicate after restart, deck order, exhaustion and clean logs
+PASS turn-following, local override, public log, overview ping mapping, chime and mute
+PASS persisted mute, focused chime only and deck ping
+PASS three native clients, drag, hidden placement, focus, flip, inspection, rapid life, ping, counter, reveal and return
+PASS pending private peek, disconnect, suspend, server restart, exact seat views, resume and draw
+dummy software
+dummy software
+dummy software
+PASS actual 2/3/4 native launches, same-port restart, fresh games, archived rooms
+PASS lobby registration, private invite, join, login and rejoin with native windows
+PASS --priority fresh room, seven retained after Keep, all boards empty through Main 1
+PASS --priority fresh room, seven retained after Keep, all boards empty through Main 1
+PASS --tabletop fresh room, seven retained after Keep, all boards empty through Main 1
+PASS relaunch archives the previous match
+PASS P2 hands-on playtest accepted
+UNVERIFIED cross-device networking
+........
+----------------------------------------------------------------------
+Ran 8 tests in 0.000s
+
+OK
+PASS three SDL seats, house settings, unanimous undo, declined undo, draw closes eligibility
+PASS saved first main, resume after choice, rewind to exact original decision
+PASS native reconnect across server restart with pending choice
+PASS rigid tap, rotated hit test, readable payment actions, 80/125/100% resize
+PASS native Commander finish Player Birch is the winner 43 responses ['ASK', 'PLAY_MANA', 'SELECT']
+PASS native Commander cast
+PASS manual upkeep beyond five seconds, draw, main, attack, combat steps and second main
+PASS real legal response held for 30s without polling or a deadline
+PASS A casts, B passes, C responds without targets, A and B get fresh priority, B targets in response, targeting replay, stale requests rejected
+PASS tabletop End Turn reaches next turn with zero intermediate clicks
+PASS Keep priority and simultaneous private early passes, consumed in engine order
+PASS Keep priority and simultaneous private early passes, consumed in engine order
+PASS crowded landfall these_requests=3 these_passes=0 baseline_full_passes=6 mandatory=(2,2) elapsed_s=(0.182,0.267) timer_wait_s=0
+PASS non-actor go broken when new trigger enters stack
+PASS third-seat blockers stop reached before damage with private projections intact
+PASS private plan toggles, hold/cancel, rev isolation, and early context verified
+ALL PRIORITY PROOFS PASSED
+PASS private targeting across recovery, cancel restores original choice
+PASS late Hold honored at next legal priority in combat
+PASS native one-use stop, Go to Main 1, direct Ritual, payment guard, bot response and Pass these
+PASS native Main 1 drag-to-attack, auto-pass empty steps, bot blocks, requested priority before damage
+WARNING: Final field cardsDrawnThisTurn in class mage.watchers.common.CardsDrawnThisTurnWatcher has been mutated reflectively by class mage.watchers.Watcher in unnamed module @3a71c100 (file:~/.cache/hearth/xmage-1.4.63V2/mage-1.4.63.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+WARNING: Final field cardsDrawnThisTurn in class mage.watchers.common.CardsDrawnThisTurnWatcher has been mutated reflectively by class mage.watchers.Watcher in unnamed module @561868a0 (file:~/.cache/hearth/xmage-1.4.63V2/mage-1.4.63.jar)
+WARNING: Use --enable-final-field-mutation=ALL-UNNAMED to avoid a warning
+WARNING: Mutating final fields will be blocked in a future release unless final field mutation is enabled
+PASS 1 human inputs, 20 decisions, ['ASK', 'PICK_TARGET', 'SELECT'] Player Birch is the winner
+PASS solo response, cast cancellation, order and priority metadata
+PASS upkeep waits, draw step land drag enters Main 1 with the exact Swamp
+PASS native exact draw identity, untap cue and orientation
+PASS empty start, invalid drop, untimed instant, repeat ignored, two pre-tapped Swamps, direct cast and resolution
+PASS assisted draw, ordered bot land and cast, Pause/Next/Skip and live pass during playback
+PASS native directed attacks, exact blocker assignment and withdrawal
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 6 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 3 private projections
+PASS commander 3 humans 16 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS tabletop 1 humans 13 decisions, Player Cedar is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS commander 1 humans 17 decisions, Player Birch is the winner
+PASS full process recovery at decision 5 with 1 private projections
+PASS constructed 1 humans 10 decisions, Player Birch is the winner
+UNVERIFIED archive and separate Commander rules audit, set XMAGE_ZIP
+UNVERIFIED P3 hands-on acceptance and decks beyond the training selection
+UNVERIFIED P4 inventory and imports
+UNVERIFIED P5 historical rules and rewards
+UNVERIFIED P6 packages, hardware benchmarks and restore
+UNVERIFIED final audit
