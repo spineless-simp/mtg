@@ -311,6 +311,129 @@ public final class FeedbackProbe {
                 "Expected filterTargetCandidates to keep only target player's graveyard card, got " + filtered.size());
         System.out.println("PASS Loaming Shaman target-player graveyard filter");
 
+        // --- Respond eligibility verification against real XMage cards ---
+        // Put a real dummy spell on the stack so stack is active.
+        var cedarCard = makeCard("mage.cards.c.Cancel", "Cancel", "M21", "46", Rarity.UNCOMMON, cid);
+        game.loadCards(Set.of(cedarCard), cid);
+        var dummySpell = new Spell(cedarCard, cedarCard.getSpellAbility(), cid, Zone.HAND, game);
+        game.getStack().push(dummySpell);
+        game.getState().setActivePlayerId(cid);
+        game.getState().setPriorityPlayerId(mid);
+        game.getTurn().setPhase(new mage.game.turn.PreCombatMainPhase());
+        game.getTurn().getPhase().setStep(new mage.game.turn.PreCombatMainStep());
+
+        var solRing = makeCard("mage.cards.s.SolRing", "Sol Ring", "SCD", "278", Rarity.UNCOMMON, mid);
+        var solPerm = place(game, maple, solRing);
+        // Tap all of Maple's existing lands except Sol Ring, Mountain, and Ancient Tomb.
+        for (var perm : game.getBattlefield().getAllActivePermanents(mid))
+            perm.setTapped(true);
+        solPerm.setTapped(false);
+        mtnPerm.setTapped(false);
+        tombPerm.setTapped(false);
+        var mapleManas = new ArrayList<ActivatedAbility>();
+        var sim0 = game.createSimulationForPlayableCalc();
+        mapleManas.addAll(maple.getPlayable(sim0, true));
+        for (var a : mapleManas) {
+            boolean vr = (Boolean) callStatic("isVerifiedResponseAbility",
+                    new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                    maple, a, sim0);
+            check(!vr, "Mana-only ability must not verify as respondable: " + a);
+        }
+
+        // Remove Maple's graveyard cards and all artifacts/enchantments -> Return to Nature has NO legal targets.
+        maple.getGraveyard().clear();
+        cedar.getGraveyard().clear();
+        talPerm.moveToZone(Zone.EXILED, null, game, false);
+        solPerm.moveToZone(Zone.EXILED, null, game, false);
+        game.applyEffects();
+        var forestPerm = basicPerms.get(4);
+        forestPerm.setTapped(false);
+        mtnPerm.setTapped(false);
+        maple.getHand().clear();
+        maple.getHand().add(rtn);
+        game.getState().setZone(rtn.getId(), Zone.HAND);
+        var simNoTarget = game.createSimulationForPlayableCalc();
+        check(!(Boolean) callStatic("isVerifiedResponseAbility",
+                new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                maple, rtn.getSpellAbility(), simNoTarget),
+                "Return to Nature with no legal targets must not verify as respondable");
+
+        // Restore Talisman of Progress on Cedar's battlefield, WITH Forest + Mountain untapped -> TRUE!
+        var tal2 = makeCard("mage.cards.t.TalismanOfProgress", "Talisman of Progress", "SCD", "281", Rarity.UNCOMMON, cid);
+        var tal2Perm = place(game, cedar, tal2);
+        forestPerm.setTapped(false);
+        mtnPerm.setTapped(false);
+        var simLegal = game.createSimulationForPlayableCalc();
+        boolean rtnFound = false;
+        for (var a : maple.getPlayable(simLegal, true)) {
+            if (rtn.getId().equals(a.getSourceId())) {
+                rtnFound = (Boolean) callStatic("isVerifiedResponseAbility",
+                        new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                        maple, a, simLegal);
+                break;
+            }
+        }
+        check(rtnFound, "Expected Return to Nature with target + mana to verify as respondable");
+
+        // Tap all lands (no mana left) -> FALSE!
+        for (var perm : game.getBattlefield().getAllActivePermanents(mid))
+            perm.setTapped(true);
+        var simNoMana = game.createSimulationForPlayableCalc();
+        boolean rtnNoMana = false;
+        for (var a : maple.getPlayable(simNoMana, true)) {
+            if (rtn.getId().equals(a.getSourceId())
+                    && (Boolean) callStatic("isVerifiedResponseAbility",
+                            new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                            maple, a, simNoMana))
+                rtnNoMana = true;
+        }
+        check(!rtnNoMana, "Return to Nature without mana must not verify as respondable");
+
+        // Sorcery-speed creature (Loaming Shaman) on opponent's turn with lots of mana -> FALSE!
+        maple.getHand().clear();
+        maple.getHand().add(shaman);
+        game.getState().setZone(shaman.getId(), Zone.HAND);
+        for (var perm : game.getBattlefield().getAllActivePermanents(mid))
+            perm.setTapped(false);
+        var simSorcery = game.createSimulationForPlayableCalc();
+        boolean sorceryOk = (Boolean) callStatic("isVerifiedResponseAbility",
+                new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                maple, shaman.getSpellAbility(), simSorcery);
+        check(!sorceryOk, "Sorcery-speed spell on opponent's turn must not verify as respondable");
+
+        // Mind Stone: non-mana draw ability with {1} available -> TRUE; with 0 mana -> FALSE.
+        maple.getHand().clear();
+        for (var perm : game.getBattlefield().getAllActivePermanents(mid))
+            perm.setTapped(true);
+        var mindStone = makeCard("mage.cards.m.MindStone", "Mind Stone", "SCD", "266", Rarity.UNCOMMON, mid);
+        var msPerm = place(game, maple, mindStone);
+        msPerm.setTapped(false);
+        mtnPerm.setTapped(false);
+        var simMs = game.createSimulationForPlayableCalc();
+        boolean msWithMana = false;
+        for (var a : maple.getPlayable(simMs, true)) {
+            if (msPerm.getId().equals(a.getSourceId())
+                    && (Boolean) callStatic("isVerifiedResponseAbility",
+                            new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                            maple, a, simMs))
+                msWithMana = true;
+        }
+        check(msWithMana, "Expected Mind Stone draw ability with {1} available to verify as respondable");
+        mtnPerm.setTapped(true);
+        var simMsNoMana = game.createSimulationForPlayableCalc();
+        boolean msNoMana = false;
+        for (var a : maple.getPlayable(simMsNoMana, true)) {
+            if (msPerm.getId().equals(a.getSourceId())
+                    && (Boolean) callStatic("isVerifiedResponseAbility",
+                            new Class<?>[]{Player.class, ActivatedAbility.class, Game.class},
+                            maple, a, simMsNoMana))
+                msNoMana = true;
+        }
+        check(!msNoMana, "Expected Mind Stone without mana to NOT verify as respondable");
+        tal2Perm.getName();
+        game.getStack().clear();
+        System.out.println("PASS strict canRespond verification (mana rocks, targets, mana, sorcery timing, Mind Stone)");
+
         // --- Issue 1 & 3 real Bridge.query smoke: quiet flag and autoMana metadata ---
         // (Tested end-to-end via Python priority.normalize checks as well.)
         System.out.println("ALL_FEEDBACK_PROBE_OK");
@@ -349,7 +472,16 @@ def test_priority_normalize():
     assert priority.arrive(e, qv, qd) is True
     e["plans"] = [dict(priority.new(), stops={"main1": 1})]
     assert priority.arrive(e, qv, qd) is False
-    print("PASS priority.normalize autoMana fail-closed and quiet-vs-stop/full-control")
+    # Strict canRespond fail-closed checks
+    sv = [{"actor": 0, "stack": [{"id": "s1", "name": "Cancel", "controller": 1}],
+           "prompt": {"type": "SELECT", "options": ["Pass priority", "Return to Nature · abcd"], "links": ["", "r1"]}}]
+    sd = {"priority": True, "canRespond": True, "kinds": ["pass", "cast"], "optionsKey": ["r1"], "event": 1}
+    assert priority.normalize(sv, dict(sd))["canRespond"] is True
+    assert priority.normalize(sv, dict(sd, kinds=["pass", "mana"]))["canRespond"] is False
+    assert priority.normalize(sv, dict(sd, canRespond=False))["canRespond"] is False
+    sv_empty = [{"actor": 0, "stack": [], "prompt": sv[0]["prompt"]}]
+    assert priority.normalize(sv_empty, dict(sd))["canRespond"] is False
+    print("PASS priority.normalize autoMana & canRespond fail-closed and quiet-vs-stop/full-control")
 
 
 def run_java_probe():

@@ -46,6 +46,13 @@ def normalize(views, d):
                      and options[:1] == ['Pass priority'] and kinds[:1] == ['pass']
                      and len(kinds) == len(options) and isinstance(d.get('optionsKey'), list)
                      and type(d.get('event')) is int)
+    stack = views[actor].get('stack', []) if 0 <= actor < len(views) else []
+    d['canRespond'] = (
+        d['priority']
+        and d.get('canRespond') is True
+        and bool(stack)
+        and any(k in ('cast', 'ability') for k in kinds)
+    )
     auto_mana = d.get('autoMana')
     if (type(auto_mana) is int and 0 <= auto_mana < len(options)
             and q.get('type') == 'PLAY_MANA' and len(kinds) == len(options)

@@ -366,11 +366,12 @@ public final class Bridge {
 
     static Map<String,Object> decision(boolean priority, boolean quiet,
             List<String> kinds, List<String> optionsKey) {
-        return decision(priority, quiet, kinds, optionsKey, null);
+        return decision(priority, quiet, kinds, optionsKey, null, false);
     }
 
     static Map<String,Object> decision(boolean priority, boolean quiet,
-            List<String> kinds, List<String> optionsKey, Integer autoMana) {
+            List<String> kinds, List<String> optionsKey, Integer autoMana,
+            boolean canRespond) {
         var watcher = game != null && game.getState() != null
                 ? game.getState().getWatcher(DecisionWatcher.class)
                 : null;
@@ -381,8 +382,86 @@ public final class Bridge {
         out.put("optionsKey", optionsKey);
         out.put("event", watcher != null ? watcher.events : 0);
         out.put("draws", watcher != null ? watcher.draws : 0);
+        if (canRespond) out.put("canRespond", true);
         if (autoMana != null) out.put("autoMana", autoMana);
         return out;
+    }
+
+    // Strict verification for the center-screen Respond flow: never prompt a
+    // player unless a non-mana, non-land spell or ability is genuinely legal
+    // right now (including timing, mana availability, and required targets).
+    private static boolean isVerifiedResponseAbility(Player p,
+            mage.abilities.ActivatedAbility a, Game sim) {
+        if (p == null || a == null || a.getSourceId() == null || sim == null)
+            return false;
+        if (a instanceof mage.abilities.PlayLandAbility || a.isManaActivatedAbility())
+            return false;
+        var copy = a.copy();
+        if (copy == null) return false;
+        copy.setControllerId(p.getId());
+        if (copy instanceof mage.abilities.SpellAbility sa) {
+            if (sa.getSpellAbilityType() == SpellAbilityType.TRANSFORMED_RIGHT)
+                return false;
+            if (!sa.spellCanBeActivatedNow(p.getId(), sim).contains(mage.MageIdentifier.Default))
+                return false;
+        }
+        if (!copy.canActivate(p.getId(), sim).canActivate())
+            return false;
+        // Guard against XMage's getPlayable double-counting a permanent's own
+        // mana ability to pay for its own {T} or Sacrifice activated ability.
+        if (!(copy instanceof mage.abilities.SpellAbility)
+                && !copy.getManaCostsToPay().isEmpty()) {
+            boolean selfTap = false, selfSac = false;
+            for (var cost : copy.getCosts()) {
+                if (cost instanceof mage.abilities.costs.common.TapSourceCost)
+                    selfTap = true;
+                else if (cost instanceof mage.abilities.costs.common.SacrificeSourceCost)
+                    selfSac = true;
+            }
+            if (selfTap || selfSac) {
+                Game paySim = sim.copy();
+                var srcPerm = paySim.getBattlefield().getPermanent(copy.getSourceId());
+                if (srcPerm != null) {
+                    if (selfSac)
+                        paySim.getBattlefield().removePermanent(srcPerm.getId());
+                    else
+                        srcPerm.setTapped(true);
+                    paySim.applyEffects();
+                }
+                var needed = copy.getManaCostsToPay().getMana();
+                var avail = paySim.getPlayer(p.getId()).getManaAvailable(paySim);
+                if (needed != null && avail != null && !avail.enough(needed))
+                    return false;
+            }
+        }
+        // Double-check required targets exist right now in the simulation.
+        var modes = copy.getModes();
+        if (modes != null && modes.size() > 1) {
+            boolean anyMode = false;
+            for (var m : modes.values()) {
+                boolean modeOk = true;
+                for (var target : m.getTargets()) {
+                    if (target != null && !target.isNotTarget() && target.getMinNumberOfTargets() > 0
+                            && !target.canChoose(p.getId(), copy, sim)) {
+                        modeOk = false;
+                        break;
+                    }
+                }
+                if (modeOk) {
+                    anyMode = true;
+                    break;
+                }
+            }
+            if (!anyMode) return false;
+        } else {
+            for (var target : copy.getTargets()) {
+                if (target != null && !target.isNotTarget() && target.getMinNumberOfTargets() > 0) {
+                    if (!target.canChoose(p.getId(), copy, sim))
+                        return false;
+                }
+            }
+        }
+        return true;
     }
     // Supervisor-only commitment to hidden zones. Do not put this in a seat view.
     static String hiddenDigest() {
@@ -500,6 +579,7 @@ public final class Bridge {
         List<String> optionsKey=new ArrayList<>();
         boolean isPriority=false;
         boolean quiet=false;
+        boolean canRespond=false;
         Integer autoMana=null;
         String msg=clean(e.getMessage());
         switch(e.getQueryType()){
@@ -529,6 +609,9 @@ public final class Bridge {
                             && p.getId().equals(game.getPriorityPlayerId());
                     boolean uncertain=false;
                     boolean hasNonMana=false;
+                    boolean hasVerifiedResponse=false;
+                    boolean stackActive=!game.getStack().isEmpty();
+                    Game respSim=stackActive?game.createSimulationForPlayableCalc():null;
                     var playable=p.getPlayable(game,true);
                     if(playable==null){
                         uncertain=true;
@@ -543,16 +626,23 @@ public final class Bridge {
                             }
                             UUID srcId=a.getSourceId();
                             var srcPerm=game.getBattlefield().getPermanent(srcId);
+                            boolean routineMana=a.isManaActivatedAbility() && isRoutineManaAbility(a,srcPerm,game);
                             String kind;
                             if(a instanceof mage.abilities.PlayLandAbility) kind="land";
                             else if(a instanceof mage.abilities.SpellAbility) kind="cast";
-                            else if(a.isManaActivatedAbility() && isRoutineManaAbility(a,srcPerm,game)) kind="mana";
+                            else if(a.isManaActivatedAbility()) kind="mana";
                             else kind="ability";
-                            if(!"mana".equals(kind)){
+                            if(!routineMana){
                                 hasNonMana=true;
-                                String key=srcId+":"+Objects.toString(a.getOriginalId(),"");
-                                if(seenKeys.add(key))optionsKey.add(key);
-                            }else if(!seenManaSource.add(srcId) && !isRoutineManaSource(srcPerm,game)){
+                                if(!"mana".equals(kind)){
+                                    String key=srcId+":"+Objects.toString(a.getOriginalId(),"");
+                                    if(seenKeys.add(key))optionsKey.add(key);
+                                    if(stackActive && !hasVerifiedResponse
+                                            && isVerifiedResponseAbility(p,a,respSim))
+                                        hasVerifiedResponse=true;
+                                }
+                            }
+                            if("mana".equals(kind) && !seenManaSource.add(srcId) && !isRoutineManaSource(srcPerm,game)){
                                 uncertain=true;
                             }
                             Integer idx=sourceIdx.get(srcId);
@@ -587,6 +677,7 @@ public final class Bridge {
                         }
                     }
                     quiet=isPriority && !uncertain && !hasNonMana;
+                    canRespond=isPriority && stackActive && hasVerifiedResponse;
                 }
             }
             case PLAY_MANA, PLAY_X_MANA -> {
@@ -670,7 +761,7 @@ public final class Bridge {
         prompt.put("links",list.stream().map(a->a.value() instanceof UUID id?id.toString():"").toList());
         sequence++;
         final boolean trackTap = isPriority;
-        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey,autoMana));
+        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey,autoMana,canRespond));
         // XMage opens its answer monitor only after the event callback returns.
         Thread.ofPlatform().daemon().start(()->{
             try{

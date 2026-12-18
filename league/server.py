@@ -27,6 +27,10 @@ sodium.crypto_pwhash_str_alg.argtypes = [
     c.c_char_p, c.c_char_p, c.c_ulonglong, c.c_ulonglong, c.c_size_t, c.c_int]
 sodium.crypto_pwhash_str_verify.argtypes = [c.c_char_p, c.c_char_p, c.c_ulonglong]
 auth_lock = threading.Lock()
+auth_rate_lock = threading.Lock()
+auth_attempts = {}  # ip -> [monotonic timestamps]
+AUTH_WINDOW = 60.0
+MAX_AUTH_ATTEMPTS = 15
 presence_lock = threading.Lock()
 presence = {}  # room -> {player_name: last_seen_monotonic}
 PRESENCE_TIMEOUT = 6.0
@@ -203,6 +207,11 @@ def project(state, name):
             result.update(seats=[],actor=-1,sequence=0)
         result['prioritySeat']=result.get('priority',-1)
         result['priority']=priority.view(e,me)
+        d=e.get('decision',{})
+        result['canRespond']=bool(
+            result.get('actor')==me and d.get('priority') and d.get('canRespond')
+            and result.get('stack') and not state['paused'] and e['status']=='Ready'
+        )
         if state['paused']:
             result['priority'].update(open=False, **{'pass':False})
         if state.get('requirePresence'):
@@ -624,12 +633,30 @@ def dispatch(db, q):
     return project(s, name)
 
 
+def check_auth_rate(ip):
+    now = time.monotonic()
+    with auth_rate_lock:
+        recent = [t for t in auth_attempts.get(ip, ()) if now - t < AUTH_WINDOW]
+        if len(recent) >= MAX_AUTH_ATTEMPTS:
+            auth_attempts[ip] = recent
+            raise Reject('Too many sign-in attempts. Wait a minute.')
+        recent.append(now)
+        auth_attempts[ip] = recent
+
+
 class API(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     disable_nagle_algorithm = True  # Small TLS headers and bodies should arrive together.
 
     def log_message(self, *args):
         pass  # Never emit client-controlled URLs, token material or private payloads.
+
+    def client_ip(self):
+        if getattr(self.server, 'trust_proxy', False):
+            fwd = self.headers.get('X-Forwarded-For', '')
+            if fwd:
+                return fwd.split(',', 1)[0].strip()[:64]
+        return self.client_address[0]
 
     def do_POST(self):
         try:
@@ -640,8 +667,11 @@ class API(BaseHTTPRequestHandler):
             check(0 < length <= 8192)
             body = self.rfile.read(length)
             self.close_connection = self.headers.get('Connection', '').lower() == 'close'
+            payload = json.loads(body)
+            if isinstance(payload, dict) and payload.get('op') in ('login', 'register'):
+                check_auth_rate(self.client_ip())
             with closing(sqlite3.connect(database)) as db, db:
-                result = dispatch(db, json.loads(body))
+                result = dispatch(db, payload)
             flush_engine_starts()
         except Reject as exc:
             result = dict(error=str(exc))
@@ -659,11 +689,19 @@ class API(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    trust_proxy = False
+    context = None
+
     def finish_request(self, request, address):
         request.settimeout(12)
         try:
-            with self.context.wrap_socket(request, server_side=True) as sock:
-                super().finish_request(sock, address)
+            ctx = getattr(self, 'context', None)
+            if ctx is not None:
+                with ctx.wrap_socket(request, server_side=True) as sock:
+                    super().finish_request(sock, address)
+            else:
+                super().finish_request(request, address)
         except (ssl.SSLError, ConnectionError, TimeoutError):
             pass  # Client went away. A committed transaction still stands.
 

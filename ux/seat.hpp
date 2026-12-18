@@ -12,7 +12,54 @@ struct Seat {
   int me = -1;
   bool ready = false, offline = false, menuMode = false;
   std::string warning, userName, roomInvite, roomId;
-  J menuConfig;
+  J menuConfig, localConfig;
+  bool isRemoteServer() const { return Link::isRemote(menuConfig); }
+  bool hasLocalServer() const {
+    return localConfig.isObject() &&
+           ((localConfig["port"].isInt() && localConfig["port"].asInt() > 0) ||
+            (localConfig["url"].isString() &&
+             !localConfig["url"].asString().empty()));
+  }
+  bool hasAuth() const {
+    return menuConfig["token"].isString() &&
+           !menuConfig["token"].asString().empty();
+  }
+  bool startRemoteMenu() {
+    if (link.worker.joinable()) return false;
+    menuMode = true;
+    menuConfig = J(Json::objectValue);
+    menuConfig["menu"] = true;
+    link.start(menuConfig);
+    return true;
+  }
+  void useEndpoint(const std::string &url, const std::string &cert,
+                   const std::string &token, const std::string &name) {
+    J cfg(Json::objectValue);
+    cfg["url"] = url;
+    if (!cert.empty()) cfg["cert"] = cert;
+    if (!token.empty()) cfg["token"] = token;
+    if (!name.empty()) cfg["name"] = name;
+    cfg["menu"] = true;
+    menuConfig = cfg;
+    userName = name;
+    roomId.clear();
+    roomInvite.clear();
+    view = J{};
+    ready = false;
+    warning.clear();
+    link.setEndpoint(cfg);
+  }
+  void useLocalServer() {
+    if (!hasLocalServer()) return;
+    menuConfig = localConfig;
+    userName = localConfig["name"].asString();
+    roomId.clear();
+    roomInvite.clear();
+    view = J{};
+    ready = false;
+    warning.clear();
+    link.setEndpoint(localConfig);
+  }
 
   bool start(std::istream &in) {
     std::string line, error;
@@ -22,17 +69,22 @@ struct Seat {
     std::istringstream input(line);
     if (!Json::parseFromStream(Json::CharReaderBuilder(), input, &config,
                                &error) ||
-        !config.isObject() || !config["port"].isInt() ||
-        config["port"].asInt() < 1 || config["port"].asInt() > 65535)
+        !config.isObject())
       return false;
     menuMode = config["menu"].asBool();
-    for (const char *field : {"cert", "token"})
-      if (!config[field].isString() || config[field].asString().empty())
-        return false;
+    bool hasUrl = config["url"].isString() && !config["url"].asString().empty();
+    if (!hasUrl && (!config["port"].isInt() || config["port"].asInt() < 1 ||
+                    config["port"].asInt() > 65535))
+      return false;
+    if (!config["token"].isString() || config["token"].asString().empty())
+      return false;
+    if (!hasUrl && (!config["cert"].isString() || config["cert"].asString().empty()))
+      return false;
     if (!menuMode && (!config["room"].isString() || config["room"].asString().empty()))
       return false;
     userName = config["name"].asString();
     menuConfig = config;
+    localConfig = config;
     link.start(std::move(config));
     return true;
   }

@@ -28,26 +28,52 @@ struct Link {
     out.append(data, size * count);
     return size * count;
   }
+  static std::string endpoint(const J &config) {
+    if (config["url"].isString() && !config["url"].asString().empty()) {
+      std::string u = config["url"].asString();
+      while (!u.empty() && std::isspace(static_cast<unsigned char>(u.back())))
+        u.pop_back();
+      while (!u.empty() && std::isspace(static_cast<unsigned char>(u.front())))
+        u.erase(u.begin());
+      if (u.find("://") == std::string::npos)
+        u = "https://" + u;
+      if (!u.empty() && u.back() != '/')
+        u.push_back('/');
+      return u;
+    }
+    return "https://127.0.0.1:" + config["port"].asString() + "/";
+  }
+  static bool isRemote(const J &config) {
+    if (!config["url"].isString() || config["url"].asString().empty())
+      return false;
+    std::string u = endpoint(config);
+    return u.rfind("https://127.0.0.1:", 0) != 0 &&
+           u.rfind("http://127.0.0.1:", 0) != 0;
+  }
   static J rpc(const J &config, J msg) {
     J result;
-    std::string url = "https://127.0.0.1:" + config["port"].asString() + "/",
-                cert = config["cert"].asString();
+    std::string url = endpoint(config),
+                cert = config["cert"].isString() ? config["cert"].asString() : "";
+    bool remote = isRemote(config);
     msg["v"] = 2;
-    if (!msg.isMember("token") && config.isMember("token"))
+    if (!msg.isMember("token") && config["token"].isString() &&
+        !config["token"].asString().empty())
       msg["token"] = config["token"];
     std::string body = Json::writeString(Json::StreamWriterBuilder(), msg), out;
     auto headers = curl_slist_append(nullptr, "Content-Type: application/json");
     CURL *http = curl_easy_init();
     if (http) {
       curl_easy_setopt(http, CURLOPT_URL, url.c_str());
-      curl_easy_setopt(http, CURLOPT_PROXY, "");
-      curl_easy_setopt(http, CURLOPT_CAINFO, cert.c_str());
+      if (!remote)
+        curl_easy_setopt(http, CURLOPT_PROXY, "");
+      if (!cert.empty())
+        curl_easy_setopt(http, CURLOPT_CAINFO, cert.c_str());
       curl_easy_setopt(http, CURLOPT_HTTPHEADER, headers);
       curl_easy_setopt(http, CURLOPT_POSTFIELDS, body.c_str());
       curl_easy_setopt(http, CURLOPT_WRITEFUNCTION, append);
       curl_easy_setopt(http, CURLOPT_WRITEDATA, &out);
       curl_easy_setopt(http, CURLOPT_NOSIGNAL, 1L);
-      curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, 5000L);
+      curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, remote ? 10000L : 5000L);
       if (curl_easy_perform(http) == CURLE_OK) {
         std::istringstream input(out);
         std::string err;
@@ -59,6 +85,20 @@ struct Link {
     if (!result.isObject())
       result["error"] = "Server unreachable";
     return result;
+  }
+  void setEndpoint(J config) {
+    std::lock_guard lock(guard);
+    savedConfig = std::move(config);
+    hasRoom = savedConfig.isMember("room") &&
+              !savedConfig["room"].asString().empty();
+    generation++;
+    ownFrom = ownTo = -1;
+    connected = false;
+    offline = false;
+    queue.clear();
+    snapshot = J{};
+    warning.clear();
+    wake.notify_one();
   }
   void setRoom(const std::string &room) {
     std::lock_guard lock(guard);
@@ -78,8 +118,7 @@ struct Link {
     savedConfig = config;
     hasRoom = config.isMember("room") && !config["room"].asString().empty();
     worker = std::thread([this] {
-      std::string url = "https://127.0.0.1:" + savedConfig["port"].asString() + "/",
-                  cert = savedConfig["cert"].asString();
+      std::string activeUrl;
       auto headers =
           curl_slist_append(nullptr, "Content-Type: application/json");
       CURL *http = nullptr;
@@ -89,9 +128,15 @@ struct Link {
           if (http)
             curl_easy_cleanup(http);
           http = nullptr;
+          activeUrl.clear();
           wake.wait(lock, [&] { return (!offline && hasRoom) || stop; });
           continue;
         }
+        std::string url = endpoint(savedConfig);
+        std::string cert = savedConfig["cert"].isString()
+                               ? savedConfig["cert"].asString()
+                               : "";
+        bool remote = isRemote(savedConfig);
         J msg;
         if (queue.empty())
           msg["op"] = "view";
@@ -107,15 +152,22 @@ struct Link {
         msg["token"] = savedConfig["token"];
         int epoch = generation;
         lock.unlock();
+        if (http && activeUrl != url) {
+          curl_easy_cleanup(http);
+          http = nullptr;
+        }
         if (!http) {
           http = curl_easy_init();
+          activeUrl = url;
           curl_easy_setopt(http, CURLOPT_URL, url.c_str());
-          curl_easy_setopt(http, CURLOPT_PROXY, "");
-          curl_easy_setopt(http, CURLOPT_CAINFO, cert.c_str());
+          if (!remote)
+            curl_easy_setopt(http, CURLOPT_PROXY, "");
+          if (!cert.empty())
+            curl_easy_setopt(http, CURLOPT_CAINFO, cert.c_str());
           curl_easy_setopt(http, CURLOPT_HTTPHEADER, headers);
           curl_easy_setopt(http, CURLOPT_WRITEFUNCTION, append);
           curl_easy_setopt(http, CURLOPT_NOSIGNAL, 1L);
-          curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, 1800L);
+          curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, remote ? 4500L : 1800L);
         }
         std::string body = Json::writeString(Json::StreamWriterBuilder(), msg),
                     out;
@@ -187,7 +239,10 @@ struct Link {
           snapshot = std::move(result);
           connected = true;
         }
-        wake.wait_for(lock, std::chrono::milliseconds(!connected ? 450 : 65),
+        wake.wait_for(lock,
+                      std::chrono::milliseconds(!connected ? 450
+                                                : remote   ? 120
+                                                           : 65),
                       [&] { return stop || offline || !queue.empty(); });
       }
       if (http)

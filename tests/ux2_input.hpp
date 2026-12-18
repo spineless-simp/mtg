@@ -177,12 +177,19 @@ static void smoke(Room &room, bool changed) {
       throw runtime_error("Missing Keep option");
     } else if (v["priority"]["pass"].asBool()) {
       if (!played) {
-        for (const auto &f : room.cards)
+        // Iterate reverse so we drag an unoccluded (topmost) Swamp in the vertical hand rail.
+        for (auto it = room.cards.rbegin(); it != room.cards.rend(); ++it) {
+          const auto &f = *it;
           if (f.zone == "hand" && f.name == "Swamp" && room.linked(f) >= 0) {
-            drag(f.p.x, f.p.y, dropX, dropY);
-            played = true;
-            return;
+            room.mx = f.p.x;
+            room.my = f.p.y;
+            if (auto hit = room.under(); hit && hit->key == f.key) {
+              drag(f.p.x, f.p.y, dropX, dropY);
+              played = true;
+              return;
+            }
           }
+        }
       }
       key(SDLK_SPACE);
       if (played && !board.empty())

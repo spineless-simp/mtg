@@ -89,6 +89,25 @@ From the repository root on Linux:
 
 On first launch, `ux/precons.py` (for Starter Commander) or `ux/faces.py` (for practice/training) caches official Scryfall card scans privately under `~/.cache/hearth/`. Once populated, tables work offline.
 
+### Hosting for Friends (Tailscale Funnel — no Tailscale required for friends)
+
+Only your server needs Python, Java, and XMage. Friends only run the native client (`hearth --remote` on Linux or `hearth.exe --remote` on Windows) — no Tailscale, port forwarding, Java, or XMage needed on their machines.
+
+1. On your server:
+   ```sh
+   python3 -B ux/host_server.py --port 8443
+   # In a second terminal (exposes ONLY port 8443 publicly with automatic HTTPS):
+   tailscale funnel --bg 8443
+   ```
+   The server prints your **Registration code** (also retrievable anytime with `python3 -B ux/host_server.py --print-invite`). It binds to `127.0.0.1` by default and refuses plain HTTP on non-loopback addresses without `--tls`.
+2. Share your `https://<host>.<tailnet>.ts.net` URL and registration code with friends.
+3. On each friend's PC, launch:
+   ```sh
+   ./build/UX2/hearth --remote     # Linux
+   hearth.exe --remote             # Windows
+   ```
+   In the **Server** tab, enter the URL, choose a username & password (8+ chars), paste the **Server Code**, and click **Register** (next time just click **Sign In**). Then **Create**, **Join** (by game invite code), or **Resume** saved matches — all games pause automatically on disconnect and allow only original players to rejoin.
+
 ---
 
 ## Controls
@@ -103,7 +122,9 @@ On first launch, `ux/precons.py` (for Starter Commander) or `ux/faces.py` (for p
   - **`Space`** or the lower-right advance button (`To combat` / `Continue`) advances ordinary priority; **`Tab`** toggles the full legal choice list for hard-to-reach sources; **`1–4`** pick visible choices.
   - **Center bar:** click an upcoming phase pill (**`Upk Draw M1 Cbt Atk Blk Dmg M2 End Pass`**) to jump ahead (skips combat cleanly when the stack is empty and full control is off); **right-click** a pill to toggle a stop dot.
   - **History drawer:** click the live action ticker or **`Log · N`** (or press **`H`**) to slide out the full live game history (`Esc` or `×` closes).
-  - **Settings:** click **`Settings`** or press **`O`** / **`F2`** to adjust **Animation speed** (`0.5×`–`2×`), **Motion style** (`Natural` / `Reduced` / `Instant`, **`M`**), live **Turn speed** (`Instant`–`Slow`), and **Audio volume** (**`V`**).
+  - **Respond flow:** When the server strictly verifies you have a legal non-mana response to a pending spell/ability, the card expands to center screen with a countdown (`5s` default, adjustable in **Settings**). Press **`R`** / click **Respond** to hold priority, or **`Space`** / wait for expiry to pass.
+  - **Drag to attack / block:** Drag a legal creature upward toward an opponent during `Select attackers` or `Select blockers` (shows a targeting arrow).
+  - **Settings:** click **`Settings · O`** (always visible in-game, top-right when focused) or press **`O`** / **`F2`** to adjust **Animation speed** (`0.5×`–`2×`), **Motion style** (`Natural` / `Reduced` / `Instant`, **`M`**), live **Turn speed** (`Instant`–`Slow`), **Audio volume** (**`V`**), **Respond timer** (`Off` / `3s`–`12s`), and **Opponent mats** (`Tabletop` 180° / `Upright`).
   - **`L`** toggles disconnect/reconnect on a single client; **`F11`** toggles fullscreen; **`E`** toggles token grouping.
 
 ---

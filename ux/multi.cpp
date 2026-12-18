@@ -154,11 +154,13 @@ struct Room {
   vector<SettingBtn> settingButtons;
   // Main menu & lobby state
   bool menuOpen = false;
-  int menuTab = 0;       // 0 create, 1 join, 2 resume
+  int menuTab = 0;       // 0 create, 1 join, 2 resume, 3 remote server
   int menuSeats = 4;     // 2..4
   int menuModeIdx = 0;   // 0 starter, 1 training, 2 manual
   bool menuAllHumans = false;
   string joinCode, menuStatus, menuError;
+  string remoteUrl, remoteUser, remotePass, remoteInvite;
+  int remoteField = 0;   // 0 url, 1 user, 2 password, 3 server invite code
   struct LobbyRoom {
     string room, invite, mode, status;
     int capacity = 0, turn = 0;
@@ -178,6 +180,15 @@ struct Room {
   string seenRollRoom;
   vector<int> diceRolls;
   int diceWinner = -1;
+  // Center-screen Respond overlay state
+  bool respondOpen = false;
+  float respondElapsed = 0.f;
+  int respondSeq = -1;
+  int respondTimerSec = 5; // 0 = Off (manual Respond/Pass), else auto-pass seconds
+  bool oppFlip = true;     // true = tabletop 180° orientation for opponents
+  string respondStackId;
+  set<int> dismissedRespondSeqs;
+  Rect respondBtnRect{}, respondPassRect{};
   Rect pauseCopyRect{}, pauseMenuRect{};
   Rect barRect() const { return Layout::centerBar(max(2, n), width); }
   Rect handRect() const {
@@ -187,14 +198,18 @@ struct Room {
     return Layout::localPanel(max(2, n), focus < 0 ? -1 : relative(focus), width);
   }
   Rect settingsButtonRect() const {
+    if (focus >= 0 || zoneSeat >= 0) {
+      float right = 640.f + width * .5f;
+      return {right - 102.f, 10.f, 92.f, 26.f};
+    }
     Rect bar = barRect();
-    return {bar.x + bar.w - 82.f, bar.y + 7.f, 76.f, 24.f};
+    return {bar.x + bar.w - 92.f, bar.y + 7.f, 86.f, 24.f};
   }
   Rect historyButtonRect() const {
     Rect bar = barRect();
-    return {bar.x + bar.w - 166.f, bar.y + 7.f, 78.f, 24.f};
+    return {bar.x + bar.w - 176.f, bar.y + 7.f, 78.f, 24.f};
   }
-  Rect settingsModalRect() const { return {360, 200, 560, 400}; }
+  Rect settingsModalRect() const { return {360, 146, 560, 508}; }
   Rect historyDrawerRect() const {
     const float w = 390.f;
     const float right = 640.f + width * .5f;
@@ -280,6 +295,14 @@ struct Room {
     }
     if (cfg["volume"].isInt())
       game.volume = clamp(cfg["volume"].asInt(), 0, 2);
+    if (cfg["respondTimerSec"].isInt())
+      respondTimerSec = clamp(cfg["respondTimerSec"].asInt(), 0, 30);
+    if (cfg["oppFlip"].isBool())
+      oppFlip = cfg["oppFlip"].asBool();
+    if (cfg["remoteUrl"].isString())
+      remoteUrl = cfg["remoteUrl"].asString();
+    if (cfg["remoteUser"].isString())
+      remoteUser = cfg["remoteUser"].asString();
   }
   void saveSettings() const {
     if (stress) return;
@@ -295,6 +318,10 @@ struct Room {
       cfg["motion"] = int(game.motion);
       cfg["botPaceMs"] = botPaceMs;
       cfg["volume"] = game.volume;
+      cfg["respondTimerSec"] = respondTimerSec;
+      cfg["oppFlip"] = oppFlip;
+      if (!remoteUrl.empty()) cfg["remoteUrl"] = remoteUrl;
+      if (!remoteUser.empty()) cfg["remoteUser"] = remoteUser;
       out << cfg;
     } catch (...) {}
   }
@@ -326,8 +353,68 @@ struct Room {
       settingsOpen = false;
       returnToMenu();
       return;
+    } else if (group == 6 && value >= 0 && value < 5) {
+      static constexpr int kRespondSecs[] = {0, 3, 5, 8, 12};
+      respondTimerSec = kRespondSecs[value];
+      respondElapsed = 0.f;
+    } else if (group == 7) {
+      oppFlip = (value == 0);
+      director.clearVisualsOnly();
+      suppressFlights = true;
+      dirty = true;
     }
     saveSettings();
+  }
+  bool declaringAttackers() const {
+    return engine && net.ready && v()["actor"].asInt() == net.me &&
+           v()["prompt"]["message"].asString() == "Select attackers";
+  }
+  bool declaringBlockers() const {
+    return engine && net.ready && v()["actor"].asInt() == net.me &&
+           v()["prompt"]["message"].asString() == "Select blockers";
+  }
+  void maybeOpenRespond() {
+    if (!engine || stress || !net.ready || menuOpen || isLobbyWaiting() ||
+        diceActive || settingsOpen || historyOpen || !peek.empty() ||
+        zoneSeat >= 0) {
+      if (!engine || !net.ready || menuOpen || isLobbyWaiting() || diceActive)
+        respondOpen = false;
+      return;
+    }
+    const auto &stack = v()["stack"];
+    const int seq = v()["sequence"].asInt();
+    const bool eligible = v()["actor"].asInt() == net.me &&
+                          v()["canRespond"].asBool() &&
+                          !stack.empty() &&
+                          v()["priority"]["pass"].asBool() &&
+                          !v()["priority"]["full"].asBool() &&
+                          !v()["paused"].asBool() &&
+                          submitted != seq;
+    if (!eligible) {
+      respondOpen = false;
+      return;
+    }
+    if (seq < respondSeq || dismissedRespondSeqs.size() > 32)
+      dismissedRespondSeqs.clear();
+    if (dismissedRespondSeqs.count(seq)) {
+      respondOpen = false;
+      return;
+    }
+    const string topId = stack[0]["id"].asString();
+    if (!respondOpen || seq != respondSeq || topId != respondStackId) {
+      respondOpen = true;
+      respondSeq = seq;
+      respondStackId = topId;
+      respondElapsed = 0.f;
+      clearSelection();
+    }
+  }
+  void dismissRespond(bool passNow) {
+    if (respondSeq >= 0)
+      dismissedRespondSeqs.insert(respondSeq);
+    respondOpen = false;
+    if (passNow)
+      answer(0);
   }
   void toggleSettings() {
     settingsOpen = !settingsOpen;
@@ -345,8 +432,80 @@ struct Room {
       s.pop_back();
     return s;
   }
+  string activeServerLabel() const {
+    if (!net.hasAuth()) return "Not connected";
+    if (!net.isRemoteServer()) return "Local table";
+    string u = Link::endpoint(net.menuConfig);
+    if (auto p = u.find("://"); p != string::npos) u = u.substr(p + 3);
+    if (!u.empty() && u.back() == '/') u.pop_back();
+    return u;
+  }
+  string *activeRemoteField() {
+    if (remoteField == 0) return &remoteUrl;
+    if (remoteField == 1) return &remoteUser;
+    if (remoteField == 2) return &remotePass;
+    return &remoteInvite;
+  }
+  void connectRemoteAuth(bool isRegister) {
+    string u = trimCode(remoteUrl);
+    string nm = trimCode(remoteUser);
+    if (u.empty()) {
+      menuError = "Enter your server URL (e.g. https://box.tailnet.ts.net)";
+      return;
+    }
+    if (nm.empty() || remotePass.size() < 8) {
+      menuError = "Enter a username and password (8+ characters)";
+      return;
+    }
+    string inv = trimCode(remoteInvite);
+    if (isRegister && inv.empty()) {
+      menuError = "Enter the server registration code from the host";
+      return;
+    }
+    J cfg(Json::objectValue);
+    cfg["url"] = u;
+    J req;
+    req["op"] = isRegister ? "register" : "login";
+    req["name"] = nm;
+    req["password"] = remotePass;
+    if (isRegister) req["invite"] = inv;
+    menuError.clear();
+    menuStatus = isRegister ? "Registering account..." : "Signing in...";
+    J res = Link::rpc(cfg, std::move(req));
+    if (res.isMember("error")) {
+      menuStatus.clear();
+      menuError = res["error"].asString();
+      return;
+    }
+    string tok = res["token"].asString();
+    if (tok.empty()) {
+      menuStatus.clear();
+      menuError = "Server did not return a session token";
+      return;
+    }
+    remoteUrl = u;
+    remoteUser = nm;
+    remotePass.clear();
+    saveSettings();
+    net.useEndpoint(u, "", tok, nm);
+    menuStatus = "Connected to " + activeServerLabel();
+    menuTab = 2;
+    refreshLobby();
+    if (lobbyRooms.empty()) menuTab = 1;
+  }
+  void useLocalTable() {
+    if (!net.hasLocalServer()) return;
+    net.useLocalServer();
+    menuError.clear();
+    menuStatus = "Switched to local table";
+    menuTab = 0;
+    refreshLobby();
+  }
   void refreshLobby() {
-    if (!net.menuMode) return;
+    if (!net.menuMode || !net.hasAuth()) {
+      lobbyRooms.clear();
+      return;
+    }
     J req;
     req["op"] = "lobby";
     J res = net.rpc(std::move(req));
@@ -595,6 +754,9 @@ struct Room {
       historyScroll = 0;
       lastSeq = -1;
       paceSynced = false;
+      respondOpen = false;
+      respondSeq = -1;
+      dismissedRespondSeqs.clear();
     }
     n = total;
     if (!net.ready || n < 2 || n > 4) {
@@ -610,6 +772,7 @@ struct Room {
     lastSeq = seq;
     mergeHistory();
     maybeStartDiceRoll();
+    maybeOpenRespond();
     if (engine && !paceSynced && hasSavedPace)
       sendPace();
     // Revalidate inspecting an unchanged object, never keep a stale drag.
@@ -699,6 +862,13 @@ struct Room {
         }
         if (f.parent)
           f.meta += "  Attached to " + board[f.parent - 1]["name"].asString();
+        // Real-table orientation: flip opposing playmats 180° across the table
+        // so lands sit near their header and creatures face the center.
+        if (rel > 0 && oppFlip) {
+          f.p.x = 2.f * box.cx() - f.p.x;
+          f.p.y = 2.f * box.cy() - f.p.y;
+          f.p.a += 180.f;
+        }
         cards.push_back(f);
       }
       for (int j : {0, 2, 3}) {
@@ -1280,7 +1450,6 @@ struct Room {
       title(logLabel, histBtn.cx(), histBtn.cy(), 12, histBtn.w - 6,
             overLog ? 0xffffff : amber, false);
     }
-    drawSettingsButton();
   }
   void drawHistoryDrawer() {
     historyCloseRect = {};
@@ -1334,10 +1503,10 @@ struct Room {
   void drawSettingsButton() {
     auto b = settingsButtonRect();
     bool over = b.has(mx, my) || settingsOpen;
-    line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? .95f : .5f);
-    line(b.cx(), b.cy(), b.w, b.h, over ? 0x2a2319 : 0x11110f, .96f);
-    title("Settings", b.cx(), b.cy(), 13, b.w - 8, over ? 0xffffff : amber,
-          false);
+    line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? .98f : .65f);
+    line(b.cx(), b.cy(), b.w, b.h, over ? 0x352a1b : 0x15120e, .98f);
+    title("Settings · O", b.cx(), b.cy(), 12, b.w - 8,
+          over ? 0xffffff : amber, false);
   }
   void drawSettingsModal() {
     settingButtons.clear();
@@ -1385,9 +1554,17 @@ struct Room {
         paceIdx, 2);
     row(m.y + 282, "Audio volume", {"Mute", "Normal", "High"},
         clamp(game.volume, 0, 2), 3);
+    static constexpr int kRespondSecs[] = {0, 3, 5, 8, 12};
+    int respIdx = 2;
+    for (int i = 0; i < 5; ++i)
+      if (respondTimerSec == kRespondSecs[i]) respIdx = i;
+    row(m.y + 342, "Respond timer", {"Off", "3s", "5s", "8s", "12s"},
+        respIdx, 6);
+    row(m.y + 398, "Opponent mats", {"Tabletop", "Upright"},
+        oppFlip ? 0 : 1, 7);
     title("O toggles Settings  ·  M Motion  ·  V Volume  ·  Esc closes", m.cx(),
-          m.y + 332, 13, m.w - 36, 0xc8b89b, false);
-    Rect close{net.menuMode ? m.cx() + 8 : m.cx() - 62, m.y + 354, 124, 30};
+          m.y + 440, 13, m.w - 36, 0xc8b89b, false);
+    Rect close{net.menuMode ? m.cx() + 8 : m.cx() - 62, m.y + 462, 124, 30};
     settingButtons.push_back({close, 4, 0});
     bool over = close.has(mx, my);
     line(close.cx(), close.cy(), close.w + 2, close.h + 2, amber,
@@ -1397,7 +1574,7 @@ struct Room {
     title("Close", close.cx(), close.cy(), 15, 100, over ? 0xffffff : amber,
           false);
     if (net.menuMode) {
-      Rect mm{m.cx() - 132, m.y + 354, 124, 30};
+      Rect mm{m.cx() - 132, m.y + 462, 124, 30};
       settingButtons.push_back({mm, 5, 0});
       bool overM = mm.has(mx, my);
       line(mm.cx(), mm.cy(), mm.w + 2, mm.h + 2, amber,
@@ -1407,6 +1584,98 @@ struct Room {
             false);
     }
   }
+  void drawRespondOverlay(float dt) {
+    if (!respondOpen) return;
+    const auto &stack = v()["stack"];
+    if (!engine || stack.empty() || v()["actor"].asInt() != net.me ||
+        menuOpen || isLobbyWaiting() || diceActive) {
+      respondOpen = false;
+      return;
+    }
+    const bool pausedTimer = settingsOpen || historyOpen;
+    if (respondTimerSec > 0 && !pausedTimer) {
+      respondElapsed += max(0.f, min(dt, 0.25f));
+      if (respondElapsed >= float(respondTimerSec)) {
+        dismissRespond(true);
+        return;
+      }
+    }
+    const auto &top = stack[0];
+    int ctrl = top.isObject() && top.isMember("controller")
+                   ? top["controller"].asInt()
+                   : -1;
+    unsigned accent = ctrl >= 0 && ctrl < 4 ? colors[ctrl] : amber;
+    string caster = ctrl >= 0 && ctrl < n
+                        ? player(ctrl)["name"].asString()
+                        : "Opponent";
+    string rawName = top["name"].asString();
+    string lookup = rawName;
+    if (auto dot = lookup.find(" · "); dot != string::npos)
+      lookup.erase(dot);
+    int slot = names.get(lookup, 0).asInt();
+    string kindWord = top["kind"].asString() == "ability" ? "activated" : "cast";
+
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x050403, .76f);
+    title(caster + " " + kindWord + " " + lookup, 640, 74, 24, 720, accent);
+    title("Respond?", 640, 108, 30, 360, amber);
+
+    float pop = game.motion == Instant
+                    ? 1.f
+                    : clamp(respondElapsed / 0.16f, 0.f, 1.f);
+    float ease = 1.f - powf(1.f - pop, 3.f);
+    float cw = 278.f * (0.86f + 0.14f * ease);
+    float cy = 338.f;
+    // Subtle luminous halo behind the expanded card.
+    line(640, cy, cw + 14.f, cw * 1.393f + 14.f, accent, .55f);
+    line(640, cy, cw + 6.f, cw * 1.393f + 6.f, amber, .85f);
+    if (slot)
+      card(slot, {640, cy, 0.f}, cw, 22, 0.f, 0.f, false);
+    else {
+      line(640, cy, cw, cw * 1.393f, 0x221d17, .98f);
+      title(lookup, 640, cy, 24, cw - 28, paper);
+    }
+
+    float barY = 562.f;
+    if (respondTimerSec > 0) {
+      float frac = clamp(1.f - respondElapsed / float(respondTimerSec), 0.f, 1.f);
+      float bw = 340.f;
+      line(640, barY, bw + 4.f, 14.f, amber, .65f);
+      line(640, barY, bw, 10.f, 0x171410, .98f);
+      unsigned fillCol = frac < 0.3f ? 0xe06b52 : amber;
+      if (frac > 0.005f)
+        line(640 - bw * .5f + (bw * frac) * .5f, barY, bw * frac, 10.f, fillCol,
+             .95f);
+      char buf[32];
+      snprintf(buf, sizeof(buf), "%.1fs remaining",
+               max(0.f, float(respondTimerSec) - respondElapsed));
+      title(pausedTimer ? "Timer paused" : buf, 640, barY + 22.f, 14, 240,
+            pausedTimer ? amber : paper, false);
+    } else {
+      title("No auto-pass timer  ·  choose Respond or Pass", 640, barY + 8.f,
+            14, 420, 0xc8b89b, false);
+    }
+
+    respondBtnRect = {640 - 156.f, 608.f, 146.f, 42.f};
+    respondPassRect = {640 + 10.f, 608.f, 146.f, 42.f};
+    bool overR = respondBtnRect.has(mx, my);
+    bool overP = respondPassRect.has(mx, my);
+    line(respondBtnRect.cx(), respondBtnRect.cy(), respondBtnRect.w + 3.f,
+         respondBtnRect.h + 3.f, amber, overR ? 1.f : .85f);
+    line(respondBtnRect.cx(), respondBtnRect.cy(), respondBtnRect.w,
+         respondBtnRect.h, overR ? 0x524024 : 0x352a18, .98f);
+    title("Respond  (R)", respondBtnRect.cx(), respondBtnRect.cy(), 16, 132,
+          overR ? 0xffffff : amber, false);
+
+    line(respondPassRect.cx(), respondPassRect.cy(), respondPassRect.w + 2.f,
+         respondPassRect.h + 2.f, 0x8d7f66, overP ? .95f : .6f);
+    line(respondPassRect.cx(), respondPassRect.cy(), respondPassRect.w,
+         respondPassRect.h, overP ? 0x2c261f : 0x191612, .98f);
+    title("Pass  (Space)", respondPassRect.cx(), respondPassRect.cy(), 16, 132,
+          overP ? 0xffffff : paper, false);
+
+    title("R to Respond  ·  Space to Pass  ·  O Settings", 640, 676.f, 13, 420,
+          0xb8a88d, false);
+  }
   void drawMainMenu() {
     menuButtons.clear();
     quad(12, {640, 400}, 1900, 1200, 0, 0, 0x090806, .82f);
@@ -1414,16 +1683,18 @@ struct Room {
     line(box.cx(), box.cy(), box.w + 4, box.h + 4, amber, .85f);
     line(box.cx(), box.cy(), box.w, box.h, 0x14110e, .97f);
     title("Hearth", box.cx(), box.y + 44, 42, 340, amber);
-    title("Signed in as " + (net.userName.empty() ? "Player" : net.userName),
-          box.cx(), box.y + 82, 14, 360, 0xc8b89b, false);
+    string sub = activeServerLabel() + "   ·   " +
+                 (net.hasAuth() ? (net.userName.empty() ? "Player" : net.userName)
+                                : "Sign in under Server");
+    title(sub, box.cx(), box.y + 82, 14, box.w - 80, 0xc8b89b, false);
     line(box.cx(), box.y + 104, box.w - 64, 1, amber, .45f);
 
     const vector<string> tabs = {
-        "Create Game", "Join Game",
-        "Resume (" + to_string(lobbyRooms.size()) + ")"};
-    const float tw = 216.f, tgap = 16.f;
-    const float tx0 = box.cx() - (tw * 3 + tgap * 2) * .5f;
-    for (int i = 0; i < 3; ++i) {
+        "Create", "Join",
+        "Resume (" + to_string(lobbyRooms.size()) + ")", "Server"};
+    const float tw = 168.f, tgap = 12.f;
+    const float tx0 = box.cx() - (tw * 4 + tgap * 3) * .5f;
+    for (int i = 0; i < 4; ++i) {
       Rect r{tx0 + i * (tw + tgap), box.y + 122, tw, 36};
       menuButtons.push_back({r, 0, i, ""});
       bool active = (menuTab == i);
@@ -1497,7 +1768,7 @@ struct Room {
             box.cx(), box.y + 402, 13, 520, 0xc8b89b, false);
       title("Enter submits  ·  Ctrl+V pastes from clipboard",
             box.cx(), box.y + 426, 12, 480, 0x9b8f79, false);
-    } else {
+    } else if (menuTab == 2) {
       Rect refBtn{box.x + box.w - 140, box.y + 180, 96, 28};
       menuButtons.push_back({refBtn, 6, 0, ""});
       bool overR = refBtn.has(mx, my);
@@ -1509,8 +1780,9 @@ struct Room {
             overR ? 0xffffff : amber, false);
       title("Saved Games", box.x + 114, box.y + 194, 17, 180, paper, false);
       if (lobbyRooms.empty()) {
-        title("No saved games found. Create one to begin.", box.cx(),
-              box.y + 340, 16, 520, 0xa89b84, false);
+        title(net.hasAuth() ? "No saved games found. Create one to begin."
+                            : "Connect to a server in the Server tab first.",
+              box.cx(), box.y + 340, 16, 520, 0xa89b84, false);
       } else {
         int shownCount = min(5, int(lobbyRooms.size()));
         for (int i = 0; i < shownCount; ++i) {
@@ -1537,6 +1809,54 @@ struct Room {
                 14, 96, over ? 0xffffff : amber, false);
         }
       }
+    } else {
+      // Remote Server tab (Tailscale Funnel / HTTPS URL — no Tailscale required for friends)
+      title("Connect to a Remote Hearth Server", box.cx(), box.y + 190, 19,
+            520, amber, false);
+      auto fieldRow = [&](int idx, float ry, const string &label,
+                          const string &val, const string &placeholder,
+                          bool secret) {
+        title(label, box.x + 132, ry, 15, 160, paper, false);
+        Rect r{box.x + 226, ry - 18, box.w - 280, 36};
+        menuButtons.push_back({r, 10, idx, ""});
+        bool active = (remoteField == idx);
+        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+             active ? 1.f : .5f);
+        line(r.cx(), r.cy(), r.w, r.h, 0x0c0b09, .98f);
+        string shown = val.empty()
+                           ? placeholder
+                           : (secret ? string(val.size(), '*') : val);
+        title(shown, r.cx(), r.cy(), 15, r.w - 22,
+              val.empty() ? 0x7a7060 : 0xffffff, false);
+      };
+      fieldRow(0, box.y + 242, "Server URL", remoteUrl,
+               "https://host.tailnet.ts.net", false);
+      fieldRow(1, box.y + 294, "Username", remoteUser,
+               "Letters, digits, _ or -", false);
+      fieldRow(2, box.y + 346, "Password", remotePass,
+               "8+ characters (not saved)", true);
+      fieldRow(3, box.y + 398, "Server Code", remoteInvite,
+               "Only needed when registering", false);
+
+      const bool showLocal = net.hasLocalServer();
+      const float bw = showLocal ? 148.f : 172.f;
+      const float gap = 14.f;
+      const int cnt = showLocal ? 3 : 2;
+      const float sx = box.cx() - (bw * cnt + gap * (cnt - 1)) * .5f;
+      auto actionBtn = [&](int i, int action, const string &lbl) {
+        Rect b{sx + i * (bw + gap), box.y + 448, bw, 38};
+        menuButtons.push_back({b, action, 0, ""});
+        bool over = b.has(mx, my);
+        line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? 1.f : .75f);
+        line(b.cx(), b.cy(), b.w, b.h, over ? 0x4b3b22 : 0x2a2216, .98f);
+        title(lbl, b.cx(), b.cy(), 15, b.w - 14, over ? 0xffffff : amber,
+              false);
+      };
+      actionBtn(0, 11, "Sign In");
+      actionBtn(1, 12, "Register");
+      if (showLocal) actionBtn(2, 13, "Use Local");
+      title("Tab switches fields  ·  Ctrl+V pastes  ·  Enter signs in",
+            box.cx(), box.y + 506, 12, 520, 0x9b8f79, false);
     }
 
     if (!menuError.empty())
@@ -1787,8 +2107,24 @@ struct Room {
       unsigned accent = f->who >= 0 && f->who < 4 ? colors[f->who] : amber;
       quad(12, {r.cx(), r.y - 6}, 12, 12, 0, 0, accent, .85);
     }
-    if (auto f = byKey(pressed); grab && f)
-      card(f->slot, {mx, my, f->p.a}, 128, 31, -.15);
+    if (auto f = byKey(pressed); grab && f) {
+      if (f->zone == "board" && (declaringAttackers() || declaringBlockers()) &&
+          linked(*f) >= 0) {
+        // Draw targeting arrow from creature to cursor for drag-to-attack/block.
+        float dx = mx - f->p.x, dy = my - f->p.y;
+        float len = hypotf(dx, dy);
+        if (len > 8.f) {
+          float ang = atan2f(dy, dx) * 57.2957795f;
+          unsigned col = declaringAttackers() ? 0xff7052 : 0x7ec8ff;
+          quad(11, {(f->p.x + mx) * .5f, (f->p.y + my) * .5f, ang}, len, 5.f, 0,
+               0, col, .92f);
+          disk(mx, my, 10.f, col, .95f);
+          disk(mx, my, 5.f, 0xffffff, .9f);
+        }
+      } else {
+        card(f->slot, {mx, my, f->p.a}, 128, 31, -.15);
+      }
+    }
     if (auto f = byKey(peek); f && !f->hidden) {
       float x = f->p.x < 640 ? 914 : 337;
       quad(12, {x, 400}, 790, 1120, 0, 0, 0, .95);
@@ -1803,6 +2139,9 @@ struct Room {
             x, 735, 18, 552);
       title("Esc   Close", x, 767, 14, 140, amber, false);
     }
+    drawSettingsButton();
+    if (respondOpen)
+      drawRespondOverlay(dt);
     drawHistoryDrawer();
     if (isLobbyWaiting())
       drawLobbyPauseOverlay();
@@ -1918,6 +2257,14 @@ struct Room {
             toggleSettings();
           } else if (mb.action == 9) {
             game.running = false;
+          } else if (mb.action == 10) {
+            remoteField = clamp(mb.value, 0, 3);
+          } else if (mb.action == 11) {
+            connectRemoteAuth(false);
+          } else if (mb.action == 12) {
+            connectRemoteAuth(true);
+          } else if (mb.action == 13) {
+            useLocalTable();
           }
           return;
         }
@@ -1936,10 +2283,22 @@ struct Room {
     }
     if (diceActive) {
       diceActive = false;
+      maybeOpenRespond();
       return;
     }
     if (!net.ready || n < 2 || n > 4)
       return;
+    if (respondOpen && !historyOpen) {
+      if (respondBtnRect.has(mx, my)) {
+        dismissRespond(false);
+        return;
+      }
+      if (respondPassRect.has(mx, my)) {
+        dismissRespond(true);
+        return;
+      }
+      return;
+    }
     if (settingsButtonRect().has(mx, my)) {
       toggleSettings();
       return;
@@ -2079,9 +2438,19 @@ struct Room {
       return;
     }
     if (engine) {
+      int i = linked(*f);
+      if (dragging && f->zone == "board" &&
+          (declaringAttackers() || declaringBlockers())) {
+        // Allow drag-to-attack / drag-to-block by dragging upward toward opponents.
+        bool onOpponent = false;
+        for (int s = 1; s < n; ++s)
+          if (region[s].area.has(mx, my)) onOpponent = true;
+        if (i >= 0 && (onOpponent || my < region[0].board.y + 40.f))
+          answer(i);
+        return;
+      }
       if (dragging && !region[0].board.has(mx, my))
         return;
-      int i = linked(*f);
       if (i >= 0)
         answer(i);
       else if (!dragging && !f->hidden)
@@ -2130,10 +2499,16 @@ struct Room {
       net.toggle();
       return;
     }
-    if (e.type == SDL_EVENT_TEXT_INPUT && menuOpen && menuTab == 1 &&
-        !settingsOpen) {
-      if (e.text.text && joinCode.size() < 32)
-        joinCode += e.text.text;
+    if (e.type == SDL_EVENT_TEXT_INPUT && menuOpen &&
+        (menuTab == 1 || menuTab == 3) && !settingsOpen && e.text.text) {
+      if (menuTab == 1) {
+        if (joinCode.size() < 32)
+          joinCode += e.text.text;
+      } else if (string *dst = activeRemoteField()) {
+        size_t lim = remoteField == 0 ? 128 : remoteField == 1 ? 24 : 128;
+        if (dst->size() < lim)
+          *dst += e.text.text;
+      }
       return;
     }
     if (menuOpen || isLobbyWaiting()) {
@@ -2168,6 +2543,21 @@ struct Room {
               SDL_free(clip);
             }
           }
+        } else if (menuOpen && menuTab == 3) {
+          string *dst = activeRemoteField();
+          if (k == SDLK_TAB) {
+            remoteField = (remoteField + ((e.key.mod & SDL_KMOD_SHIFT) ? 3 : 1)) % 4;
+          } else if (k == SDLK_BACKSPACE && dst && !dst->empty()) {
+            dst->pop_back();
+          } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+            connectRemoteAuth(false);
+          } else if (k == SDLK_V && (e.key.mod & SDL_KMOD_CTRL) && dst) {
+            if (char *clip = SDL_GetClipboardText()) {
+              size_t lim = remoteField == 0 ? 128 : remoteField == 1 ? 24 : 128;
+              *dst = trimCode(clip).substr(0, lim);
+              SDL_free(clip);
+            }
+          }
         }
       }
       return;
@@ -2178,6 +2568,28 @@ struct Room {
          (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
           (e.key.key == SDLK_SPACE || e.key.key == SDLK_ESCAPE)))) {
       diceActive = false;
+      maybeOpenRespond();
+      return;
+    }
+    if (respondOpen && !settingsOpen && !historyOpen &&
+        e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+      auto k = e.key.key;
+      if (k == SDLK_O || k == SDLK_F2) {
+        toggleSettings();
+        return;
+      }
+      if (k == SDLK_H && engine) {
+        toggleHistory();
+        return;
+      }
+      if (k == SDLK_R || k == SDLK_TAB || k == SDLK_ESCAPE) {
+        dismissRespond(false);
+        return;
+      }
+      if (k == SDLK_SPACE) {
+        dismissRespond(true);
+        return;
+      }
       return;
     }
     if (!net.ready || n < 2 || n > 4)
@@ -2361,6 +2773,7 @@ int main(int argc, char **argv) try {
   room.loadSettings();
   bool proof = room.stress && argc > 2 && string(argv[2]) == "--capture";
   bool bench = room.stress && argc > 2 && string(argv[2]) == "--bench";
+  bool remoteArg = argc >= 2 && string(argv[1]) == "--remote";
   if (room.stress) {
     cin >> room.net.view;
     if (!room.v()["stress"].asBool() || room.v()["seats"].size() != 4)
@@ -2368,9 +2781,13 @@ int main(int argc, char **argv) try {
     room.n = 4;
     room.engine = room.net.ready = true;
     room.net.me = 0;
+  } else if (remoteArg) {
+    room.net.startRemoteMenu();
+    room.menuOpen = true;
+    room.menuTab = 3;
   } else if (!room.net.start(cin))
     return 2;
-  if (room.net.menuMode || (argc >= 2 && string(argv[1]) == "--menu")) {
+  if (!remoteArg && (room.net.menuMode || (argc >= 2 && string(argv[1]) == "--menu"))) {
     room.menuOpen = true;
     room.refreshLobby();
   }

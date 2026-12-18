@@ -422,8 +422,123 @@ int main() {
   sr.net.view["paused"] = false;
   assert(!sr.isLobbyWaiting());
 
+  // Respond flow: timer setting, strict canRespond gate, R dismiss without re-open.
+  sr.net.menuMode = false;
+  sr.menuOpen = false;
+  sr.diceActive = false;
+  sr.settingsOpen = false;
+  sr.historyOpen = false;
+  sr.zoneSeat = -1;
+  sr.peek.clear();
+  sr.applySetting(6, 2); // 5s default
+  assert(sr.respondTimerSec == 5);
+  sr.applySetting(6, 4); // 12s
+  assert(sr.respondTimerSec == 12);
+  sr.applySetting(6, 0); // Off
+  assert(sr.respondTimerSec == 0);
+  sr.applySetting(6, 2); // back to 5s
+
+  sr.net.view["actor"] = 0;
+  sr.net.view["sequence"] = 42;
+  sr.net.view["priority"]["pass"] = true;
+  sr.net.view["priority"]["full"] = false;
+  sr.net.view["stack"] = J(Json::arrayValue);
+  J spk;
+  spk["id"] = "sp-99";
+  spk["name"] = "Cancel";
+  spk["controller"] = 1;
+  spk["kind"] = "spell";
+  sr.net.view["stack"].append(spk);
+  // Must NOT open when canRespond is false even if stack is non-empty!
+  sr.net.view["canRespond"] = false;
+  sr.maybeOpenRespond();
+  assert(!sr.respondOpen);
+  // Opens when server verifies canRespond == true.
+  sr.net.view["canRespond"] = true;
+  sr.maybeOpenRespond();
+  assert(sr.respondOpen && sr.respondSeq == 42 && sr.respondStackId == "sp-99");
+  // Pressing R dismisses the overlay and records seq so re-sync does not re-open it.
+  SDL_Event keyR{};
+  keyR.type = SDL_EVENT_KEY_DOWN;
+  keyR.key.key = SDLK_R;
+  sr.event(keyR);
+  assert(!sr.respondOpen);
+  sr.maybeOpenRespond();
+  assert(!sr.respondOpen);
+  // Next sequence with canRespond=true opens cleanly.
+  sr.net.view["sequence"] = 43;
+  sr.maybeOpenRespond();
+  assert(sr.respondOpen && sr.respondSeq == 43);
+  sr.dismissRespond(false);
+
+  // Opponent mat tabletop flip setting: 180° rotation when Tabletop, 0° when Upright.
+  sr.applySetting(7, 0); // Tabletop
+  assert(sr.oppFlip);
+  sr.net.view["seats"][1]["board"] = J(Json::arrayValue);
+  J ob;
+  ob["id"] = "opp-land-1";
+  ob["name"] = "Island";
+  ob["type"] = "Basic Land — Island";
+  ob["tapped"] = false;
+  sr.net.view["seats"][1]["board"].append(ob);
+  sr.dirty = true;
+  sr.rebuild();
+  const Face *flippedOpp = sr.byKey("1/board/opp-land-1");
+  assert(flippedOpp && abs(flippedOpp->p.a - 180.f) < 0.1f);
+  sr.applySetting(7, 1); // Upright
+  assert(!sr.oppFlip);
+  sr.rebuild();
+  const Face *uprightOpp = sr.byKey("1/board/opp-land-1");
+  assert(uprightOpp && abs(uprightOpp->p.a) < 0.1f);
+  sr.applySetting(7, 0);
+
+  // Settings button stays accessible on focus (moves to top-right corner).
+  sr.focus = -1;
+  Rect barBtn = sr.settingsButtonRect();
+  assert(barBtn.y >= sr.barRect().y && barBtn.y < sr.barRect().y + sr.barRect().h);
+  sr.focus = 1;
+  Rect focusBtn = sr.settingsButtonRect();
+  assert(focusBtn.y < 20.f && focusBtn.x > 1000.f);
+  sr.focus = -1;
+
+  // Declaring attackers predicate recognizes live Select attackers prompt.
+  sr.net.view["actor"] = 0;
+  sr.net.view["prompt"]["message"] = "Select attackers";
+  assert(sr.declaringAttackers() && !sr.declaringBlockers());
+  sr.net.view["prompt"]["message"] = "Select blockers";
+  assert(sr.declaringBlockers() && !sr.declaringAttackers());
+
+  // Remote server URL normalization + Server tab text input / Tab field switch.
+  J rcfg(Json::objectValue);
+  rcfg["url"] = "box.tailnet.ts.net";
+  assert(Link::endpoint(rcfg) == "https://box.tailnet.ts.net/");
+  assert(Link::isRemote(rcfg));
+  J lcfg(Json::objectValue);
+  lcfg["port"] = 12345;
+  assert(Link::endpoint(lcfg) == "https://127.0.0.1:12345/");
+  assert(!Link::isRemote(lcfg));
+  sr.net.menuMode = true;
+  sr.menuOpen = true;
+  sr.menuTab = 3;
+  sr.remoteField = 0;
+  sr.remoteUrl.clear();
+  sr.remoteUser.clear();
+  SDL_Event rtxt{};
+  rtxt.type = SDL_EVENT_TEXT_INPUT;
+  rtxt.text.text = "a.ts.net";
+  sr.event(rtxt);
+  assert(sr.remoteUrl == "a.ts.net");
+  SDL_Event rtab{};
+  rtab.type = SDL_EVENT_KEY_DOWN;
+  rtab.key.key = SDLK_TAB;
+  sr.event(rtab);
+  assert(sr.remoteField == 1);
+  sr.menuOpen = false;
+
   cout << "PASS animations: cross-zone flight, all-seat tap/untap, stack->board "
           "resolution, opponent hidden draw, rapid-update safety, shuffle exit, "
           "speed scaling, settings menu, peeking opponent hand, full history "
-          "drawer, turn pulse, D20 roll and main menu state\n";
+          "drawer, turn pulse, D20 roll, main menu state, respond flow, "
+          "tabletop mat flip, always-visible settings, drag-to-attack and "
+          "remote server UI\n";
 }

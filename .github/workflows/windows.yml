@@ -60,7 +60,7 @@ jobs:
           # Ship compiled Java bridge and Python launcher modules (no Scryfall scans or private data).
           cp -r build/P3.10 dist/bridge
           cp -r league dist/league
-          cp ux/room_launch.py ux/menu_launch.py ux/precons.py ux/faces.py ux/stress.py dist/ux/
+          cp ux/room_launch.py ux/menu_launch.py ux/host_server.py ux/precons.py ux/faces.py ux/stress.py dist/ux/
           rm -rf dist/league/__pycache__ dist/league/test_*.py
 
       - name: Package zip artifact

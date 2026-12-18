@@ -128,6 +128,21 @@ class LobbyPresenceTest(unittest.TestCase):
         self.assertEqual(ev2["missingPlayers"], [])
         self.assertEqual(ev2["diceRoll"], dict(rolls=[19, 8], winner=0))
 
+        # 9. canRespond privacy: true ONLY for the active priority actor, never opponents.
+        row = self.db.execute("SELECT state FROM rooms WHERE room=?", (room,)).fetchone()
+        st = json.loads(row[0])
+        st["engine"]["decision"] = dict(priority=True, canRespond=True)
+        st["engine"]["views"][0]["actor"] = 0
+        st["engine"]["views"][0]["stack"] = [dict(id="s1", name="Cancel", controller=1)]
+        st["engine"]["views"][1]["actor"] = 0
+        st["engine"]["views"][1]["stack"] = [dict(id="s1", name="Cancel", controller=1)]
+        with self.db:
+            self.db.execute("UPDATE rooms SET state=? WHERE room=?", (json.dumps(st), room))
+        pv0 = self.call(dict(v=2, op="view", token=self.tokens["Maple"], room=room))
+        pv1 = self.call(dict(v=2, op="view", token=self.tokens["Cedar"], room=room))
+        self.assertTrue(pv0["canRespond"])
+        self.assertFalse(pv1["canRespond"])
+
 
     def test_timeout_auto_pause_and_engine_factory_queue(self):
         started = []
