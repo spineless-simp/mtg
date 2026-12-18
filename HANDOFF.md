@@ -26,3 +26,5 @@ Summoning sickness now renders grayscale. Chris found the training lists repetit
 UX2 wording feedback — TableCopy in ux/multi.cpp translates the displayed phase, prompts and actions. Keep protocol strings and answer indices unchanged. Tests in tests/ux2_controls.cpp cover Forest, pending spells, opposing turns and target selection. Unrecognized card-specific questions retain engine wording. The UX2 gate is still open.
 
 Latest UX2 feedback supersedes the previous wording pass. During ordinary play show a single advance button and no suggested actions. Select cards directly. Tab or controller Back toggles the full list for hard-to-reach sources. Mandatory decisions still display their choices.
+
+Read [open UX2 playtest feedback](UX.md#open-playtest-feedback) before resuming. Three issues from the live Starter Commander session remain open. Continue recording examples there as Chris plays.
