@@ -316,6 +316,22 @@ class Provider:
                     paced = bool(e.get('pace')) and pace_delay > 0 and (is_bot or (auto_pass and bot_stack))
                     e['views']=views
                     e['decision']=d
+                    if 'diceRoll' not in state and views[0].get('active', -1) >= 0:
+                        winner = views[0]['active']
+                        total_seats = len(views[0].get('seats', [])) or e.get('seats', 3)
+                        if 0 <= winner < total_seats:
+                            top = secrets.randbelow(5) + 16  # 16..20
+                            pool = list(range(1, top))
+                            secrets.SystemRandom().shuffle(pool)
+                            rolls = []
+                            k = 0
+                            for s_idx in range(total_seats):
+                                if s_idx == winner:
+                                    rolls.append(top)
+                                else:
+                                    rolls.append(pool[k % len(pool)])
+                                    k += 1
+                            state['diceRoll'] = dict(rolls=rolls, winner=winner)
                     if views[0]['actor']==-1:
                         e['status']='Finished'
                     elif paced:

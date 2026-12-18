@@ -51,6 +51,10 @@ static void smoke(Room &room, bool changed) {
   }
   if (changed || ++frame % 3)
     return;
+  if (room.diceActive) {
+    key(SDLK_SPACE);
+    return;
+  }
   const J &v = room.v();
   const J &board = room.player(0)["board"];
   check(room.n == 4 && room.net.me == 0, "wrong room configuration");

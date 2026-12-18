@@ -368,8 +368,62 @@ int main() {
   sr.event(esc);
   assert(!sr.historyOpen);
 
+  // Animated D20 turn-order roll: triggers once per room, skips on Space or Instant.
+  game.motion = Natural;
+  sr.net.roomId = "room-alpha";
+  sr.seenRollRoom.clear();
+  sr.net.view["diceRoll"] = J(Json::objectValue);
+  sr.net.view["diceRoll"]["rolls"] = J(Json::arrayValue);
+  sr.net.view["diceRoll"]["rolls"].append(19);
+  sr.net.view["diceRoll"]["rolls"].append(11);
+  sr.net.view["diceRoll"]["rolls"].append(4);
+  sr.net.view["diceRoll"]["winner"] = 0;
+  sr.maybeStartDiceRoll();
+  assert(sr.diceActive && sr.diceRolls.size() == 3 && sr.diceWinner == 0);
+  SDL_Event sp{};
+  sp.type = SDL_EVENT_KEY_DOWN;
+  sp.key.key = SDLK_SPACE;
+  sr.event(sp);
+  assert(!sr.diceActive);
+  // Same room ID must not re-trigger on reconnect / subsequent sync.
+  sr.maybeStartDiceRoll();
+  assert(!sr.diceActive);
+  // New room ID triggers again; Instant motion skips immediately.
+  sr.net.roomId = "room-beta";
+  game.motion = Instant;
+  sr.maybeStartDiceRoll();
+  assert(!sr.diceActive && sr.seenRollRoom == "room-beta");
+  game.motion = Natural;
+
+  // Main menu state: typing into Join tab, Backspace, and lobby pause predicate.
+  sr.net.menuMode = true;
+  sr.menuOpen = true;
+  sr.menuTab = 1;
+  sr.joinCode.clear();
+  SDL_Event txt{};
+  txt.type = SDL_EVENT_TEXT_INPUT;
+  txt.text.text = "Ab12";
+  sr.event(txt);
+  assert(sr.joinCode == "Ab12");
+  SDL_Event bs{};
+  bs.type = SDL_EVENT_KEY_DOWN;
+  bs.key.key = SDLK_BACKSPACE;
+  sr.event(bs);
+  assert(sr.joinCode == "Ab1");
+  sr.menuOpen = false;
+  sr.net.view["waitingForJoin"] = true;
+  assert(sr.isLobbyWaiting());
+  sr.net.view["waitingForJoin"] = false;
+  sr.net.view["paused"] = true;
+  sr.net.view["missingPlayers"] = J(Json::arrayValue);
+  sr.net.view["missingPlayers"].append("Cedar");
+  assert(sr.isLobbyWaiting());
+  sr.net.view["missingPlayers"] = J(Json::arrayValue);
+  sr.net.view["paused"] = false;
+  assert(!sr.isLobbyWaiting());
+
   cout << "PASS animations: cross-zone flight, all-seat tap/untap, stack->board "
           "resolution, opponent hidden draw, rapid-update safety, shuffle exit, "
           "speed scaling, settings menu, peeking opponent hand, full history "
-          "drawer and turn pulse\n";
+          "drawer, turn pulse, D20 roll and main menu state\n";
 }

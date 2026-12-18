@@ -10,8 +10,9 @@
 struct Seat {
   J view;
   int me = -1;
-  bool ready = false, offline = false;
-  std::string warning;
+  bool ready = false, offline = false, menuMode = false;
+  std::string warning, userName, roomInvite, roomId;
+  J menuConfig;
 
   bool start(std::istream &in) {
     std::string line, error;
@@ -24,11 +25,39 @@ struct Seat {
         !config.isObject() || !config["port"].isInt() ||
         config["port"].asInt() < 1 || config["port"].asInt() > 65535)
       return false;
-    for (const char *field : {"cert", "room", "token"})
+    menuMode = config["menu"].asBool();
+    for (const char *field : {"cert", "token"})
       if (!config[field].isString() || config[field].asString().empty())
         return false;
+    if (!menuMode && (!config["room"].isString() || config["room"].asString().empty()))
+      return false;
+    userName = config["name"].asString();
+    menuConfig = config;
     link.start(std::move(config));
     return true;
+  }
+  J rpc(J msg) const { return Link::rpc(menuConfig, std::move(msg)); }
+  void enterRoom(const std::string &room) {
+    menuConfig["room"] = room;
+    roomId = room;
+    roomInvite.clear();
+    view = J{};
+    ready = false;
+    warning.clear();
+    link.setRoom(room);
+  }
+  void leaveRoom(Table &local) {
+    if (menuConfig.isMember("room") && !menuConfig["room"].asString().empty()) {
+      J msg;
+      msg["op"] = "leave";
+      msg["room"] = menuConfig["room"];
+      rpc(std::move(msg));
+    }
+    menuConfig.removeMember("room");
+    roomId.clear();
+    roomInvite.clear();
+    link.setRoom("");
+    clear(local);
   }
 
   // Returns true for a new projection, disconnect, reconnect or rejection,
@@ -71,6 +100,10 @@ struct Seat {
     }
     if (!ready)
       warning.clear();
+    if (incoming["invite"].isString())
+      roomInvite = incoming["invite"].asString();
+    if (incoming["room"].isString())
+      roomId = incoming["room"].asString();
     incoming.removeMember("invite");
     incoming.removeMember("room");
     me = incoming["me"].asInt();

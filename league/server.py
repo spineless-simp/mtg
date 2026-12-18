@@ -27,6 +27,93 @@ sodium.crypto_pwhash_str_alg.argtypes = [
     c.c_char_p, c.c_char_p, c.c_ulonglong, c.c_ulonglong, c.c_size_t, c.c_int]
 sodium.crypto_pwhash_str_verify.argtypes = [c.c_char_p, c.c_char_p, c.c_ulonglong]
 auth_lock = threading.Lock()
+presence_lock = threading.Lock()
+presence = {}  # room -> {player_name: last_seen_monotonic}
+PRESENCE_TIMEOUT = 6.0
+engine_factory = None  # optional callback(state, room) set by launcher
+active_providers = {}
+provider_lock = threading.Lock()
+pending_starts = []
+
+
+def queue_engine_start(room, cap, humans, mode):
+    with provider_lock:
+        if room in active_providers:
+            return
+        pending_starts.append((room, cap, humans, mode))
+
+
+def flush_engine_starts():
+    if engine_factory is None:
+        return
+    with provider_lock:
+        todo = list(pending_starts)
+        pending_starts.clear()
+    for room, cap, humans, mode in todo:
+        with provider_lock:
+            if room in active_providers:
+                continue
+        engine_factory(room, cap, humans, mode)
+
+
+def touch_presence(room, name):
+    with presence_lock:
+        presence.setdefault(room, {})[name] = time.monotonic()
+
+
+def drop_presence(room, name):
+    with presence_lock:
+        if room in presence:
+            presence[room].pop(name, None)
+
+
+def missing_players(state):
+    if not state.get('requirePresence'):
+        return []
+    room = state['room']
+    if 'engine' in state:
+        required = [p['name'] for p in state['seats'][:state['engine']['humans']]]
+    else:
+        required = [p['name'] for p in state['seats']]
+    if len(required) < state.get('expectedHumans', len(required)):
+        return []
+    now = time.monotonic()
+    with presence_lock:
+        seen = presence.get(room, {})
+        return [n for n in required if now - seen.get(n, 0.0) >= PRESENCE_TIMEOUT]
+
+
+def sync_presence_pause(state):
+    if not state.get('requirePresence'):
+        return False
+    missing = missing_players(state)
+    expected = state.get('expectedHumans', state.get('capacity', 2))
+    human_count = state['engine']['humans'] if 'engine' in state else len(state['seats'])
+    if human_count < expected:
+        # Still waiting in lobby for all invited human players to join.
+        waiting = [f'player {i + 1}' for i in range(human_count, expected)]
+        changed = (not state.get('paused')) or state.get('missingPlayers') != waiting
+        if not state.get('paused'):
+            state['autoPaused'] = True
+        state['paused'] = True
+        state['missingPlayers'] = waiting
+        state['waitingForJoin'] = True
+        return changed
+    state['waitingForJoin'] = False
+    state['locked'] = True
+    if missing:
+        changed = (not state.get('paused')) or state.get('missingPlayers') != missing
+        if not state.get('paused'):
+            state['autoPaused'] = True
+        state['paused'] = True
+        state['missingPlayers'] = missing
+        return changed
+    changed = bool(state.get('missingPlayers')) or (state.get('autoPaused') and state.get('paused'))
+    state['missingPlayers'] = []
+    if state.get('autoPaused'):
+        state['paused'] = False
+        state['autoPaused'] = False
+    return changed
 
 
 class Reject(Exception):
@@ -118,12 +205,25 @@ def project(state, name):
         result['priority']=priority.view(e,me)
         if state['paused']:
             result['priority'].update(open=False, **{'pass':False})
+        if state.get('requirePresence'):
+            result['invite'] = state['invite']
+            result['missingPlayers'] = state.get('missingPlayers', [])
+            result['waitingForJoin'] = bool(state.get('waitingForJoin'))
+            result['expectedHumans'] = state.get('expectedHumans', e['humans'])
+            result['originalPlayers'] = [p['name'] for p in seats[:e['humans']]]
+        if 'diceRoll' in state:
+            result['diceRoll'] = state['diceRoll']
         return result
     if 'casual' in state:
         view['casual'] = casual.project(state)
     view.update(turn=state['turn'], log=state['log'], me=me, seats=[], hand=seats[me]['hand'], choice=seats[me]['choice'])
-    if me == 0:
+    if me == 0 or state.get('requirePresence'):
         view['invite'] = state['invite']
+    if state.get('requirePresence'):
+        view['missingPlayers'] = state.get('missingPlayers', [])
+        view['waitingForJoin'] = bool(state.get('waitingForJoin'))
+        view['expectedHumans'] = state.get('expectedHumans', state['capacity'])
+        view['originalPlayers'] = [p['name'] for p in seats]
     for i, p in enumerate(seats):
         public = {k: p[k] for k in ('name', 'life', 'tokens', 'die', 'ping',
                                      'discard', 'reveal')}
@@ -231,6 +331,11 @@ def public_action(state, p, q):
     cmd = q['cmd']
     if 'engine' in state:
         if cmd in ('suspend','resume'):
+            if cmd == 'resume' and state.get('requirePresence'):
+                miss = missing_players(state)
+                check(not miss, 'Waiting for all players: ' + ', '.join(miss))
+                check(not state.get('waitingForJoin'), 'Waiting for all players to join')
+                state['autoPaused'] = False
             change(state,p,q)
             return True
         if cmd=='pace':
@@ -340,24 +445,64 @@ def dispatch(db, q):
         for row, in db.execute('SELECT state FROM rooms JOIN members USING(room) WHERE name=?',
                                (name,)):
             s = json.loads(row)
-            rooms.append(dict(room=s['room'], capacity=s['capacity'],
-                              names=[p['name'] for p in s['seats']]))
+            sync_presence_pause(s)
+            entry = dict(room=s['room'], capacity=s['capacity'],
+                         names=[p['name'] for p in s['seats']],
+                         paused=bool(s.get('paused')),
+                         invite=s.get('invite', ''),
+                         mode=s.get('menuMode', 'engine' if 'engine' in s else 'manual'),
+                         missing=s.get('missingPlayers', []),
+                         waitingForJoin=bool(s.get('waitingForJoin')),
+                         expectedHumans=s.get('expectedHumans', s['capacity']))
+            if 'engine' in s:
+                entry['status'] = s['engine'].get('status', 'Starting')
+                entry['turn'] = s['engine']['views'][0].get('turn', 0) if s['engine'].get('views') else 0
+            else:
+                entry['status'] = 'Free play'
+                entry['turn'] = s.get('turn', 0)
+            rooms.append(entry)
         return dict(rooms=rooms)
     if op == 'create':
         settings = None
+        require_presence = bool(q.get('requirePresence'))
+        expected_humans = None
+        menu_mode = None
+        if q.get('menuMode') is not None:
+            menu_mode = string(q, 'menuMode', 24)
+            check(menu_mode in ('starter', 'training', 'manual'), 'Unknown mode')
+        if q.get('expectedHumans') is not None:
+            expected_humans = integer(q, 'expectedHumans', 1, 4)
         if 'life' in q:
             fields(q, 'v op token capacity life hand')
             settings = dict(life=integer(q,'life',1,99), hand=integer(q,'hand',1,10))
         else:
-            fields(q, 'v op token capacity')
-        room, invite = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-        s = dict(room=room, invite=invite, capacity=integer(q, 'capacity', 2, 4),
-                 turn=0, log=[[name, "Opened the table"]], seats=[seat(name,settings)], versions=VERSION, paused=False, rev=1)
+            allowed = {'v', 'op', 'token', 'capacity'}
+            if 'requirePresence' in q: allowed.add('requirePresence')
+            if 'expectedHumans' in q: allowed.add('expectedHumans')
+            if 'menuMode' in q: allowed.add('menuMode')
+            check(set(q) <= allowed and {'v', 'op', 'token', 'capacity'} <= set(q))
+        cap = integer(q, 'capacity', 2, 4)
+        if expected_humans is not None:
+            check(1 <= expected_humans <= cap, 'Invalid human count')
+        room, invite = secrets.token_urlsafe(16), secrets.token_urlsafe(6)
+        s = dict(room=room, invite=invite, capacity=cap,
+                 turn=0, log=[[name, "Opened the table"]], seats=[seat(name,settings)],
+                 versions=VERSION, paused=False, rev=1)
+        if require_presence:
+            s['requirePresence'] = True
+            s['expectedHumans'] = expected_humans or cap
+            s['menuMode'] = menu_mode or 'manual'
+            s['autoPaused'] = False
+            touch_presence(room, name)
+            sync_presence_pause(s)
         if settings:
             s['casual'] = settings
             record(s,name,f"Casual · {settings['life']} life · {settings['hand']} cards")
         db.execute('INSERT INTO rooms VALUES (?,?,?)', (room, invite, json.dumps(s)))
         db.execute('INSERT INTO members VALUES (?,?)', (room, name))
+        if require_presence and menu_mode in ('starter', 'training') and engine_factory is not None:
+            if s['expectedHumans'] == 1:
+                queue_engine_start(room, cap, 1, menu_mode)
         return project(s, name)
     if op == 'join':
         fields(q, 'v op token invite')
@@ -369,7 +514,8 @@ def dispatch(db, q):
     check(row, 'Room unavailable')
     s = json.loads(row[0])
     if 'engine' in s:
-        check(op in ('view','action'), 'Provider seats locked')
+        allowed_ops = ('view', 'action', 'join', 'leave') if s.get('requirePresence') else ('view', 'action')
+        check(op in allowed_ops, 'Provider seats locked')
         check(s['versions']['protocol']==VERSION['protocol'],'Table version mismatch')
     else:
         check(s['versions']==VERSION,'Table version mismatch')
@@ -382,13 +528,44 @@ def dispatch(db, q):
     room = s['room']
     if op == 'join':
         if any(p['name'] == name for p in s['seats']):
+            if s.get('requirePresence'):
+                touch_presence(room, name)
+                if sync_presence_pause(s):
+                    s['rev'] += 1
+                    db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+                if 'engine' in s and engine_factory is not None and room not in active_providers:
+                    queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
             return project(s, name)
+        if s.get('locked'):
+            raise Reject('Only original players can rejoin this game')
         check(len(s['seats']) < s['capacity'], 'Room full')
-        check(not s['paused'], 'Table suspended')
+        if s.get('requirePresence'):
+            check(len(s['seats']) < s.get('expectedHumans', s['capacity']),
+                  'Only original players can rejoin this game')
+        else:
+            check(not s['paused'], 'Table suspended')
         db.execute('INSERT INTO members VALUES (?,?)', (room, name))
         s.pop('undo',None)
         s['seats'].append(seat(name,s.get('casual')))
         record(s, name, 'Joined the table')
+        if s.get('requirePresence'):
+            touch_presence(room, name)
+            sync_presence_pause(s)
+            if (not s.get('waitingForJoin')
+                    and s.get('menuMode') in ('starter', 'training')
+                    and 'engine' not in s and engine_factory is not None):
+                queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
+    elif op == 'leave':
+        fields(q, 'v op token room')
+        drop_presence(room, name)
+        if s.get('requirePresence'):
+            was_paused = s.get('paused', False)
+            sync_presence_pause(s)
+            if not was_paused and s.get('paused'):
+                s['autoPaused'] = True
+            s['rev'] += 1
+            db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+        return dict(ok=True)
     elif op == 'action':
         request = string(q, 'request')
         accepted = db.execute('INSERT OR IGNORE INTO receipts VALUES (?,?,?)',
@@ -401,6 +578,19 @@ def dispatch(db, q):
             check(rev <= s['rev'], 'Stale view. Try again')
         else:
             check(rev == s['rev'], 'Stale view. Try again')
+        if cmd == 'resume' and s.get('requirePresence'):
+            touch_presence(room, name)
+            miss = missing_players(s)
+            check(not miss, 'Waiting for all players: ' + ', '.join(miss))
+            check(not s.get('waitingForJoin'), 'Waiting for all players to join')
+            s['autoPaused'] = False
+        if s.get('requirePresence'):
+            touch_presence(room, name)
+            if sync_presence_pause(s) and cmd not in ('suspend', 'resume', 'pace'):
+                s['autoPaused'] = bool(s.get('paused'))
+                s['rev'] += 1
+                db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+                return project(s, name)
         if 'casual' in s:
             if cmd in ('request_undo','approve_undo','reject_undo'):
                 fields(q,'v op token room rev request cmd')
@@ -412,6 +602,22 @@ def dispatch(db, q):
     else:
         check(op == 'view')
         fields(q, 'v op token room')
+        if s.get('requirePresence'):
+            touch_presence(room, name)
+            was_paused = s.get('paused', False)
+            changed = sync_presence_pause(s)
+            if not was_paused and s.get('paused') and not s.get('waitingForJoin'):
+                s['autoPaused'] = True
+            if changed:
+                s['rev'] += 1
+                db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
+            if ('engine' not in s and not s.get('waitingForJoin')
+                    and s.get('menuMode') in ('starter', 'training')
+                    and engine_factory is not None):
+                queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
+            elif ('engine' in s and engine_factory is not None and room not in active_providers
+                    and s['engine'].get('status') != 'Finished'):
+                queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
         return project(s, name)
     s['rev'] += 1
     db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
@@ -436,6 +642,7 @@ class API(BaseHTTPRequestHandler):
             self.close_connection = self.headers.get('Connection', '').lower() == 'close'
             with closing(sqlite3.connect(database)) as db, db:
                 result = dispatch(db, json.loads(body))
+            flush_engine_starts()
         except Reject as exc:
             result = dict(error=str(exc))
         except (ValueError, KeyError, RecursionError):

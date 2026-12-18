@@ -9,6 +9,11 @@ case " $* " in
  *" --training "*|*" --stress "*) python3 -B ux/atlas.py || echo "Offline training cache" >&2 ;;
  *) export HEARTH_FACES="$HOME/.cache/hearth/scd"; python3 -B ux/precons.py ;;
 esac
+if [ "$#" -eq 0 ]; then
+ export HEARTH_FACES="$HOME/.cache/hearth/scd"
+ python3 -B ux/precons.py || echo "Offline Starter Commander cache" >&2
+ exec python3 -B ux/menu_launch.py
+fi
 if [ "${1:-}" = "--stress" ]; then
  shift
  python3 -B ux/stress.py | ./build/UX2/hearth --stress "$@"

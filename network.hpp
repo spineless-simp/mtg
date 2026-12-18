@@ -16,7 +16,8 @@ struct Link {
   J snapshot;
   int moving = 0;
   std::string warning;
-  bool connected = false, offline = false, stop = false;
+  bool connected = false, offline = false, stop = false, hasRoom = false;
+  J savedConfig;
   int generation = 0;
   // Only chain local input across our own acknowledged revisions.
   int ownFrom = -1, ownTo = -1;
@@ -27,21 +28,68 @@ struct Link {
     out.append(data, size * count);
     return size * count;
   }
+  static J rpc(const J &config, J msg) {
+    J result;
+    std::string url = "https://127.0.0.1:" + config["port"].asString() + "/",
+                cert = config["cert"].asString();
+    msg["v"] = 2;
+    if (!msg.isMember("token") && config.isMember("token"))
+      msg["token"] = config["token"];
+    std::string body = Json::writeString(Json::StreamWriterBuilder(), msg), out;
+    auto headers = curl_slist_append(nullptr, "Content-Type: application/json");
+    CURL *http = curl_easy_init();
+    if (http) {
+      curl_easy_setopt(http, CURLOPT_URL, url.c_str());
+      curl_easy_setopt(http, CURLOPT_PROXY, "");
+      curl_easy_setopt(http, CURLOPT_CAINFO, cert.c_str());
+      curl_easy_setopt(http, CURLOPT_HTTPHEADER, headers);
+      curl_easy_setopt(http, CURLOPT_POSTFIELDS, body.c_str());
+      curl_easy_setopt(http, CURLOPT_WRITEFUNCTION, append);
+      curl_easy_setopt(http, CURLOPT_WRITEDATA, &out);
+      curl_easy_setopt(http, CURLOPT_NOSIGNAL, 1L);
+      curl_easy_setopt(http, CURLOPT_TIMEOUT_MS, 5000L);
+      if (curl_easy_perform(http) == CURLE_OK) {
+        std::istringstream input(out);
+        std::string err;
+        Json::parseFromStream(Json::CharReaderBuilder(), input, &result, &err);
+      }
+      curl_easy_cleanup(http);
+    }
+    curl_slist_free_all(headers);
+    if (!result.isObject())
+      result["error"] = "Server unreachable";
+    return result;
+  }
+  void setRoom(const std::string &room) {
+    std::lock_guard lock(guard);
+    savedConfig["room"] = room;
+    hasRoom = !room.empty();
+    generation++;
+    ownFrom = ownTo = -1;
+    connected = false;
+    offline = false;
+    queue.clear();
+    snapshot = J{};
+    warning.clear();
+    wake.notify_one();
+  }
   void start(J config) {
     curl_global_init(CURL_GLOBAL_DEFAULT);
-    worker = std::thread([this, config] {
-      std::string url = "https://127.0.0.1:" + config["port"].asString() + "/",
-                  cert = config["cert"].asString();
+    savedConfig = config;
+    hasRoom = config.isMember("room") && !config["room"].asString().empty();
+    worker = std::thread([this] {
+      std::string url = "https://127.0.0.1:" + savedConfig["port"].asString() + "/",
+                  cert = savedConfig["cert"].asString();
       auto headers =
           curl_slist_append(nullptr, "Content-Type: application/json");
       CURL *http = nullptr;
       std::unique_lock lock(guard);
       while (!stop) {
-        if (offline) {
+        if (offline || !hasRoom) {
           if (http)
             curl_easy_cleanup(http);
           http = nullptr;
-          wake.wait(lock, [&] { return !offline || stop; });
+          wake.wait(lock, [&] { return (!offline && hasRoom) || stop; });
           continue;
         }
         J msg;
@@ -55,8 +103,8 @@ struct Link {
             (msg["cmd"] == "place" || msg["cmd"] == "hand"))
           moving = msg["id"].asInt();
         msg["v"] = 2;
-        msg["room"] = config["room"];
-        msg["token"] = config["token"];
+        msg["room"] = savedConfig["room"];
+        msg["token"] = savedConfig["token"];
         int epoch = generation;
         lock.unlock();
         if (!http) {

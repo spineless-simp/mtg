@@ -145,12 +145,40 @@ struct Room {
   vector<PhasePill> phasePills;
   Rect historyTriggerRect{}, historyCloseRect{};
   bool paceSynced = false;
+  bool hasSavedPace = false;
   int botPaceMs = 750;
   struct SettingBtn {
     Rect r;
     int group, value;
   };
   vector<SettingBtn> settingButtons;
+  // Main menu & lobby state
+  bool menuOpen = false;
+  int menuTab = 0;       // 0 create, 1 join, 2 resume
+  int menuSeats = 4;     // 2..4
+  int menuModeIdx = 0;   // 0 starter, 1 training, 2 manual
+  bool menuAllHumans = false;
+  string joinCode, menuStatus, menuError;
+  struct LobbyRoom {
+    string room, invite, mode, status;
+    int capacity = 0, turn = 0;
+    bool paused = false, waitingForJoin = false;
+    vector<string> names, missing;
+  };
+  vector<LobbyRoom> lobbyRooms;
+  struct MenuBtn {
+    Rect r;
+    int action, value;
+    string str;
+  };
+  vector<MenuBtn> menuButtons;
+  // Animated D20 turn-order roll state
+  bool diceActive = false, diceSoundPlayed = false;
+  float diceTime = 0.f;
+  string seenRollRoom;
+  vector<int> diceRolls;
+  int diceWinner = -1;
+  Rect pauseCopyRect{}, pauseMenuRect{};
   Rect barRect() const { return Layout::centerBar(max(2, n), width); }
   Rect handRect() const {
     return Layout::localHand(max(2, n), focus < 0 ? -1 : relative(focus), width);
@@ -246,8 +274,10 @@ struct Room {
       director.speed = clamp(cfg["animSpeed"].asFloat(), 0.5f, 2.5f);
     if (cfg["motion"].isInt())
       game.motion = Motion(clamp(cfg["motion"].asInt(), 0, int(Instant)));
-    if (cfg["botPaceMs"].isInt())
+    if (cfg["botPaceMs"].isInt()) {
       botPaceMs = clamp(cfg["botPaceMs"].asInt(), 0, 5000);
+      hasSavedPace = true;
+    }
     if (cfg["volume"].isInt())
       game.volume = clamp(cfg["volume"].asInt(), 0, 2);
   }
@@ -292,12 +322,174 @@ struct Room {
     } else if (group == 4) {
       settingsOpen = false;
       return;
+    } else if (group == 5) {
+      settingsOpen = false;
+      returnToMenu();
+      return;
     }
     saveSettings();
   }
   void toggleSettings() {
     settingsOpen = !settingsOpen;
     if (settingsOpen) clearSelection();
+  }
+  bool isLobbyWaiting() const {
+    return net.menuMode && !menuOpen &&
+           (v()["waitingForJoin"].asBool() ||
+            (v()["paused"].asBool() && !v()["missingPlayers"].empty()));
+  }
+  static string trimCode(string s) {
+    while (!s.empty() && isspace(static_cast<unsigned char>(s.front())))
+      s.erase(s.begin());
+    while (!s.empty() && isspace(static_cast<unsigned char>(s.back())))
+      s.pop_back();
+    return s;
+  }
+  void refreshLobby() {
+    if (!net.menuMode) return;
+    J req;
+    req["op"] = "lobby";
+    J res = net.rpc(std::move(req));
+    lobbyRooms.clear();
+    if (res.isMember("error")) {
+      menuError = res["error"].asString();
+      return;
+    }
+    for (const auto &r : res["rooms"]) {
+      LobbyRoom lr;
+      lr.room = r["room"].asString();
+      lr.invite = r["invite"].asString();
+      lr.mode = r["mode"].asString();
+      lr.status = r["status"].asString();
+      lr.capacity = r["capacity"].asInt();
+      lr.turn = r["turn"].asInt();
+      lr.paused = r["paused"].asBool();
+      lr.waitingForJoin = r["waitingForJoin"].asBool();
+      for (const auto &nm : r["names"]) lr.names.push_back(nm.asString());
+      for (const auto &ms : r["missing"]) lr.missing.push_back(ms.asString());
+      lobbyRooms.push_back(std::move(lr));
+    }
+  }
+  void createFromMenu() {
+    static const char *kModes[] = {"starter", "training", "manual"};
+    const string mode = kModes[clamp(menuModeIdx, 0, 2)];
+    const int humans = (menuModeIdx == 2 || menuAllHumans) ? menuSeats : 1;
+    J req;
+    req["op"] = "create";
+    req["capacity"] = menuSeats;
+    req["requirePresence"] = true;
+    req["expectedHumans"] = humans;
+    req["menuMode"] = mode;
+    menuError.clear();
+    menuStatus = "Creating game...";
+    J res = net.rpc(std::move(req));
+    if (res.isMember("error")) {
+      menuStatus.clear();
+      menuError = res["error"].asString();
+      return;
+    }
+    const string roomId = res["room"].asString();
+    if (roomId.empty()) {
+      menuStatus.clear();
+      menuError = "Server did not return a room ID";
+      return;
+    }
+    seenRollRoom.clear();
+    diceActive = false;
+    menuOpen = false;
+    menuStatus.clear();
+    net.enterRoom(roomId);
+    if (res["invite"].isString())
+      net.roomInvite = res["invite"].asString();
+  }
+  void joinFromMenu() {
+    string code = trimCode(joinCode);
+    if (code.empty()) {
+      menuError = "Enter an invite code first";
+      return;
+    }
+    J req;
+    req["op"] = "join";
+    req["invite"] = code;
+    menuError.clear();
+    menuStatus = "Joining game...";
+    J res = net.rpc(std::move(req));
+    if (res.isMember("error")) {
+      menuStatus.clear();
+      menuError = res["error"].asString();
+      return;
+    }
+    const string roomId = res["room"].asString();
+    if (roomId.empty()) {
+      menuStatus.clear();
+      menuError = "Room unavailable";
+      return;
+    }
+    seenRollRoom.clear();
+    diceActive = false;
+    menuOpen = false;
+    menuStatus.clear();
+    net.enterRoom(roomId);
+    net.roomInvite = code;
+  }
+  void enterSavedRoom(const string &roomId, const string &inviteCode) {
+    menuError.clear();
+    if (!inviteCode.empty()) {
+      J req;
+      req["op"] = "join";
+      req["invite"] = inviteCode;
+      J res = net.rpc(std::move(req));
+      if (res.isMember("error")) {
+        menuError = res["error"].asString();
+        return;
+      }
+    }
+    seenRollRoom.clear();
+    diceActive = false;
+    menuOpen = false;
+    menuStatus.clear();
+    net.enterRoom(roomId);
+    if (!inviteCode.empty())
+      net.roomInvite = inviteCode;
+  }
+  void returnToMenu() {
+    if (!net.menuMode) return;
+    clearSelection();
+    net.leaveRoom(game.table);
+    n = 0;
+    focus = -1;
+    zoneSeat = zoneIndex = -1;
+    cards.clear();
+    order.clear();
+    rise.clear();
+    fullHistory.clear();
+    historyOpen = false;
+    historyScroll = 0;
+    lastSeq = -1;
+    paceSynced = false;
+    director.reset();
+    diceActive = false;
+    seenRollRoom.clear();
+    menuError.clear();
+    menuStatus.clear();
+    menuOpen = true;
+    refreshLobby();
+  }
+  void maybeStartDiceRoll() {
+    if (!v().isMember("diceRoll") || !v()["diceRoll"]["rolls"].isArray())
+      return;
+    const auto &dr = v()["diceRoll"];
+    const auto &arr = dr["rolls"];
+    if (arr.empty()) return;
+    const string rollKey = net.roomId.empty() ? "room" : net.roomId;
+    if (seenRollRoom == rollKey) return;
+    seenRollRoom = rollKey;
+    diceRolls.clear();
+    for (const auto &val : arr) diceRolls.push_back(val.asInt());
+    diceWinner = dr["winner"].asInt();
+    diceTime = 0.f;
+    diceSoundPlayed = false;
+    diceActive = (game.motion != Instant);
   }
   vector<Rect> buttons;
   vector<int> optionIds;
@@ -417,7 +609,8 @@ struct Room {
     }
     lastSeq = seq;
     mergeHistory();
-    if (engine && !paceSynced)
+    maybeStartDiceRoll();
+    if (engine && !paceSynced && hasSavedPace)
       sendPace();
     // Revalidate inspecting an unchanged object, never keep a stale drag.
     pressed.clear();
@@ -1194,7 +1387,7 @@ struct Room {
         clamp(game.volume, 0, 2), 3);
     title("O toggles Settings  ·  M Motion  ·  V Volume  ·  Esc closes", m.cx(),
           m.y + 332, 13, m.w - 36, 0xc8b89b, false);
-    Rect close{m.cx() - 62, m.y + 354, 124, 30};
+    Rect close{net.menuMode ? m.cx() + 8 : m.cx() - 62, m.y + 354, 124, 30};
     settingButtons.push_back({close, 4, 0});
     bool over = close.has(mx, my);
     line(close.cx(), close.cy(), close.w + 2, close.h + 2, amber,
@@ -1203,17 +1396,290 @@ struct Room {
          .98f);
     title("Close", close.cx(), close.cy(), 15, 100, over ? 0xffffff : amber,
           false);
+    if (net.menuMode) {
+      Rect mm{m.cx() - 132, m.y + 354, 124, 30};
+      settingButtons.push_back({mm, 5, 0});
+      bool overM = mm.has(mx, my);
+      line(mm.cx(), mm.cy(), mm.w + 2, mm.h + 2, amber,
+           overM ? 1.f : .55f);
+      line(mm.cx(), mm.cy(), mm.w, mm.h, overM ? 0x352a1b : 0x1a1610, .98f);
+      title("Main Menu", mm.cx(), mm.cy(), 14, 108, overM ? 0xffffff : amber,
+            false);
+    }
+  }
+  void drawMainMenu() {
+    menuButtons.clear();
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x090806, .82f);
+    Rect box{240, 82, 800, 636};
+    line(box.cx(), box.cy(), box.w + 4, box.h + 4, amber, .85f);
+    line(box.cx(), box.cy(), box.w, box.h, 0x14110e, .97f);
+    title("Hearth", box.cx(), box.y + 44, 42, 340, amber);
+    title("Signed in as " + (net.userName.empty() ? "Player" : net.userName),
+          box.cx(), box.y + 82, 14, 360, 0xc8b89b, false);
+    line(box.cx(), box.y + 104, box.w - 64, 1, amber, .45f);
+
+    const vector<string> tabs = {
+        "Create Game", "Join Game",
+        "Resume (" + to_string(lobbyRooms.size()) + ")"};
+    const float tw = 216.f, tgap = 16.f;
+    const float tx0 = box.cx() - (tw * 3 + tgap * 2) * .5f;
+    for (int i = 0; i < 3; ++i) {
+      Rect r{tx0 + i * (tw + tgap), box.y + 122, tw, 36};
+      menuButtons.push_back({r, 0, i, ""});
+      bool active = (menuTab == i);
+      bool over = r.has(mx, my);
+      line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+           active ? 1.f : (over ? .8f : .45f));
+      line(r.cx(), r.cy(), r.w, r.h,
+           active ? 0x3a2e1d : (over ? 0x252019 : 0x181511), .98f);
+      title(tabs[i], r.cx(), r.cy(), 15, r.w - 14,
+            active ? 0xffffff : (over ? amber : paper), false);
+    }
+
+    auto menuChoiceRow = [&](float ry, const string &label,
+                             const vector<string> &opts, int selected,
+                             int action) {
+      title(label, box.x + 150, ry, 16, 200, paper, false);
+      const float sx = box.x + 266, totalW = box.w - 310, gap = 8.f;
+      const float bw = (totalW - gap * (opts.size() - 1)) / opts.size();
+      for (int i = 0; i < int(opts.size()); ++i) {
+        Rect r{sx + i * (bw + gap), ry - 17, bw, 34};
+        menuButtons.push_back({r, action, i, ""});
+        bool active = (i == selected);
+        bool over = r.has(mx, my);
+        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+             active ? 1.f : (over ? .8f : .45f));
+        line(r.cx(), r.cy(), r.w, r.h,
+             active ? 0x3a2e1d : (over ? 0x252019 : 0x181511), .98f);
+        title(opts[i], r.cx(), r.cy(), 14, r.w - 10,
+              active ? 0xffffff : (over ? amber : paper), false);
+      }
+    };
+
+    if (menuTab == 0) {
+      menuChoiceRow(box.y + 224, "Game Mode",
+                    {"Starter Commander", "Training", "Free Play"},
+                    menuModeIdx, 1);
+      menuChoiceRow(box.y + 292, "Table Size", {"2 Seats", "3 Seats", "4 Seats"},
+                    menuSeats - 2, 2);
+      if (menuModeIdx != 2) {
+        menuChoiceRow(box.y + 360, "Players", {"Solo + Bots", "All Humans"},
+                      menuAllHumans ? 1 : 0, 3);
+      } else {
+        title("Free Play uses all human seats with invite-only rejoin.",
+              box.cx(), box.y + 360, 14, 520, 0xc8b89b, false);
+      }
+      Rect go{box.cx() - 120, box.y + 440, 240, 44};
+      menuButtons.push_back({go, 4, 0, ""});
+      bool over = go.has(mx, my);
+      line(go.cx(), go.cy(), go.w + 3, go.h + 3, amber, over ? 1.f : .8f);
+      line(go.cx(), go.cy(), go.w, go.h, over ? 0x4b3b22 : 0x2d2416, .98f);
+      title("Create & Enter Table", go.cx(), go.cy(), 17, go.w - 16,
+            over ? 0xffffff : amber, false);
+    } else if (menuTab == 1) {
+      title("Enter Invite Code", box.cx(), box.y + 220, 19, 320, paper, false);
+      Rect field{box.cx() - 210, box.y + 252, 420, 44};
+      line(field.cx(), field.cy(), field.w + 2, field.h + 2, amber, .85f);
+      line(field.cx(), field.cy(), field.w, field.h, 0x0c0b09, .98f);
+      string shown = joinCode.empty() ? "Type or paste invite code..." : joinCode;
+      title(shown, field.cx(), field.cy(), 18, field.w - 24,
+            joinCode.empty() ? 0x7a7060 : 0xffffff, false);
+      Rect joinBtn{box.cx() - 110, box.y + 324, 220, 42};
+      menuButtons.push_back({joinBtn, 5, 0, ""});
+      bool over = joinBtn.has(mx, my);
+      line(joinBtn.cx(), joinBtn.cy(), joinBtn.w + 3, joinBtn.h + 3, amber,
+           over ? 1.f : .8f);
+      line(joinBtn.cx(), joinBtn.cy(), joinBtn.w, joinBtn.h,
+           over ? 0x4b3b22 : 0x2d2416, .98f);
+      title("Join Table", joinBtn.cx(), joinBtn.cy(), 16, joinBtn.w - 16,
+            over ? 0xffffff : amber, false);
+      title("Only original players can rejoin a started game.",
+            box.cx(), box.y + 402, 13, 520, 0xc8b89b, false);
+      title("Enter submits  ·  Ctrl+V pastes from clipboard",
+            box.cx(), box.y + 426, 12, 480, 0x9b8f79, false);
+    } else {
+      Rect refBtn{box.x + box.w - 140, box.y + 180, 96, 28};
+      menuButtons.push_back({refBtn, 6, 0, ""});
+      bool overR = refBtn.has(mx, my);
+      line(refBtn.cx(), refBtn.cy(), refBtn.w + 2, refBtn.h + 2, amber,
+           overR ? 1.f : .55f);
+      line(refBtn.cx(), refBtn.cy(), refBtn.w, refBtn.h,
+           overR ? 0x352a1b : 0x1a1610, .98f);
+      title("Refresh", refBtn.cx(), refBtn.cy(), 13, 82,
+            overR ? 0xffffff : amber, false);
+      title("Saved Games", box.x + 114, box.y + 194, 17, 180, paper, false);
+      if (lobbyRooms.empty()) {
+        title("No saved games found. Create one to begin.", box.cx(),
+              box.y + 340, 16, 520, 0xa89b84, false);
+      } else {
+        int shownCount = min(5, int(lobbyRooms.size()));
+        for (int i = 0; i < shownCount; ++i) {
+          const auto &lr = lobbyRooms[i];
+          Rect row{box.x + 44, box.y + 220 + i * 62.f, box.w - 88, 52};
+          menuButtons.push_back({row, 7, i, lr.room});
+          bool over = row.has(mx, my);
+          line(row.cx(), row.cy(), row.w + 2, row.h + 2,
+               lr.paused ? 0xe09b52 : amber, over ? .95f : .45f);
+          line(row.cx(), row.cy(), row.w, row.h,
+               over ? 0x292218 : 0x1a1712, .96f);
+          string players;
+          for (size_t k = 0; k < lr.names.size(); ++k)
+            players += (k ? ", " : "") + lr.names[k];
+          string meta = lr.mode + " · " + to_string(lr.capacity) + " seats · " +
+                        "Turn " + to_string(lr.turn) + " · " +
+                        (lr.waitingForJoin ? "Waiting for join"
+                         : lr.paused       ? "Paused"
+                                           : lr.status);
+          title(meta, row.x + 240, row.y + 17, 14, 440, paper, false);
+          title("Players: " + players + "   ·   Code: " + lr.invite,
+                row.x + 240, row.y + 37, 12, 440, 0xc2b39a, false);
+          title(lr.paused ? "Rejoin" : "Resume", row.x + row.w - 64, row.cy(),
+                14, 96, over ? 0xffffff : amber, false);
+        }
+      }
+    }
+
+    if (!menuError.empty())
+      title(menuError, box.cx(), box.y + box.h - 86, 14, box.w - 80, 0xff9b85,
+            false);
+    else if (!menuStatus.empty())
+      title(menuStatus, box.cx(), box.y + box.h - 86, 14, box.w - 80, amber,
+            false);
+
+    line(box.cx(), box.y + box.h - 62, box.w - 64, 1, amber, .35f);
+    Rect setBtn{box.cx() - 134, box.y + box.h - 46, 122, 30};
+    Rect quitBtn{box.cx() + 12, box.y + box.h - 46, 122, 30};
+    menuButtons.push_back({setBtn, 8, 0, ""});
+    menuButtons.push_back({quitBtn, 9, 0, ""});
+    bool overS = setBtn.has(mx, my), overQ = quitBtn.has(mx, my);
+    line(setBtn.cx(), setBtn.cy(), setBtn.w + 2, setBtn.h + 2, amber,
+         overS ? 1.f : .55f);
+    line(setBtn.cx(), setBtn.cy(), setBtn.w, setBtn.h,
+         overS ? 0x352a1b : 0x1a1610, .98f);
+    title("Settings", setBtn.cx(), setBtn.cy(), 14, 100,
+          overS ? 0xffffff : amber, false);
+    line(quitBtn.cx(), quitBtn.cy(), quitBtn.w + 2, quitBtn.h + 2, 0xc27c69,
+         overQ ? 1.f : .55f);
+    line(quitBtn.cx(), quitBtn.cy(), quitBtn.w, quitBtn.h,
+         overQ ? 0x3d201a : 0x1d1412, .98f);
+    title("Quit", quitBtn.cx(), quitBtn.cy(), 14, 100,
+          overQ ? 0xffffff : 0xffb3a1, false);
+  }
+  void drawLobbyPauseOverlay() {
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x060504, .76f);
+    Rect m{340, 230, 600, 310};
+    line(m.cx(), m.cy(), m.w + 4, m.h + 4, amber, .9f);
+    line(m.cx(), m.cy(), m.w, m.h, 0x14110e, .97f);
+    bool waiting = v()["waitingForJoin"].asBool();
+    title(waiting ? "Waiting for Players to Join" : "Game Paused — Disconnected",
+          m.cx(), m.y + 42, 23, m.w - 40, amber);
+    line(m.cx(), m.y + 68, m.w - 56, 1, amber, .45f);
+    string missList;
+    for (const auto &mp : v()["missingPlayers"])
+      missList += (missList.empty() ? "" : ", ") + mp.asString();
+    title(waiting ? "Share this invite code with the other players:"
+                  : "Waiting for: " + (missList.empty() ? "all players" : missList),
+          m.cx(), m.y + 106, 16, m.w - 48, paper, false);
+    string inv = net.roomInvite;
+    if (!inv.empty()) {
+      line(m.cx(), m.y + 150, 280, 42, amber, .65f);
+      line(m.cx(), m.y + 150, 276, 38, 0x0c0b09, .98f);
+      title(inv, m.cx(), m.y + 150, 22, 260, 0xffffff, false);
+    }
+    title("Only original players can rejoin. Game resumes when all are present.",
+          m.cx(), m.y + 198, 13, m.w - 40, 0xc8b89b, false);
+    pauseCopyRect = {m.cx() - 134, m.y + 236, 124, 34};
+    pauseMenuRect = {m.cx() + 10, m.y + 236, 124, 34};
+    bool overC = pauseCopyRect.has(mx, my), overM = pauseMenuRect.has(mx, my);
+    line(pauseCopyRect.cx(), pauseCopyRect.cy(), pauseCopyRect.w + 2,
+         pauseCopyRect.h + 2, amber, overC ? 1.f : .6f);
+    line(pauseCopyRect.cx(), pauseCopyRect.cy(), pauseCopyRect.w,
+         pauseCopyRect.h, overC ? 0x352a1b : 0x1a1610, .98f);
+    title("Copy Code", pauseCopyRect.cx(), pauseCopyRect.cy(), 14, 108,
+          overC ? 0xffffff : amber, false);
+    line(pauseMenuRect.cx(), pauseMenuRect.cy(), pauseMenuRect.w + 2,
+         pauseMenuRect.h + 2, amber, overM ? 1.f : .6f);
+    line(pauseMenuRect.cx(), pauseMenuRect.cy(), pauseMenuRect.w,
+         pauseMenuRect.h, overM ? 0x352a1b : 0x1a1610, .98f);
+    title("Main Menu", pauseMenuRect.cx(), pauseMenuRect.cy(), 14, 108,
+          overM ? 0xffffff : amber, false);
+  }
+  void drawDiceRoll(float dt) {
+    if (!diceActive || diceRolls.empty()) return;
+    diceTime += dt * max(0.5f, director.speed);
+    const float tumbleEnd = 1.6f;
+    const float totalDur = 3.2f;
+    if (diceTime >= totalDur) {
+      diceActive = false;
+      return;
+    }
+    const bool settled = diceTime >= tumbleEnd;
+    if (settled && !diceSoundPlayed) {
+      diceSoundPlayed = true;
+      cue("tap");
+    }
+    quad(12, {640, 400}, 1900, 1200, 0, 0, 0x050504, .78f);
+    string heading = "Rolling D20 for Turn Order";
+    if (settled && diceWinner >= 0 && diceWinner < int(v()["seats"].size()))
+      heading = player(diceWinner)["name"].asString() + " goes first!";
+    title(heading, 640, 210, 30, 760, amber);
+    const int count = int(diceRolls.size());
+    const float spacing = min(210.f, 820.f / max(1, count));
+    const float startX = 640.f - (count - 1) * spacing * .5f;
+    for (int i = 0; i < count; ++i) {
+      float cx = startX + i * spacing;
+      float cy = 400.f;
+      bool win = settled && i == diceWinner;
+      unsigned accent = i < 4 ? colors[i] : amber;
+      float spin = settled ? 0.f : sinf(diceTime * 15.f + i * 1.9f) * 38.f;
+      float bounce = settled ? (win ? -10.f - 4.f * sinf((diceTime - tumbleEnd) * 7.f) : 0.f)
+                             : -fabsf(sinf(diceTime * 11.f + i * 1.3f)) * 22.f;
+      float sz = win ? 96.f : 82.f;
+      if (win)
+        disk(cx, cy + bounce, 68.f, amber, .24f);
+      quad(11, {cx, cy + bounce, spin}, sz + 6, sz + 6, 0, 0, win ? amber : accent,
+           win ? 1.f : .78f);
+      quad(11, {cx, cy + bounce, spin + 45.f}, sz * .86f, sz * .86f, 0, 0,
+           win ? 0x3b2c12 : 0x1a1713, .96f);
+      quad(11, {cx, cy + bounce, spin}, sz * .84f, sz * .84f, 0, 0,
+           win ? 0x312511 : 0x181612, .96f);
+      int faceVal = settled
+                        ? diceRolls[i]
+                        : 1 + ((int(diceTime * 17.f) + i * 7 + diceRolls[i]) % 20);
+      title(to_string(faceVal), cx, cy + bounce, win ? 38.f : 32.f, 70.f,
+            win ? 0xffffff : amber, true);
+      string pname = i < int(v()["seats"].size()) ? player(i)["name"].asString()
+                                                  : ("Seat " + to_string(i + 1));
+      title(pname, cx, cy + 78.f, 17, spacing - 16, accent, false);
+      if (win)
+        title("FIRST", cx, cy + 104.f, 14, 100, amber, false);
+    }
+    title("Click or press Space to skip", 640, 590, 14, 340, 0xb8a88d, false);
   }
   void draw(float dt) {
     static const GLint spanUniform = glGetUniformLocation(program, "seatSpan");
     float span = Layout::seatSpan(width);
     glUniform1f(spanUniform, span);
     environment(43 + (span - 1248) * .5f);
+    if (menuOpen) {
+      drawMainMenu();
+      drawSettingsModal();
+      return;
+    }
     if (!net.ready || n < 2 || n > 4) {
+      if (isLobbyWaiting()) {
+        drawLobbyPauseOverlay();
+        drawSettingsModal();
+        return;
+      }
       string status = net.offline ? "Disconnected   ·   L to reconnect"
                       : v().isMember("engine") ? v()["engine"].asString()
                                                : "Connecting";
       title(status, 640, 323, 26, 760);
+      if (net.menuMode)
+        title("Press O for Settings / Main Menu", 640, 368, 14, 360, amber,
+              false);
+      drawSettingsModal();
       return;
     }
     rebuild();
@@ -1338,6 +1804,10 @@ struct Room {
       title("Esc   Close", x, 767, 14, 140, amber, false);
     }
     drawHistoryDrawer();
+    if (isLobbyWaiting())
+      drawLobbyPauseOverlay();
+    if (diceActive)
+      drawDiceRoll(dt);
     drawSettingsModal();
     if (game.controller) {
       disk(mx, my, 9, 0x19140d);
@@ -1411,8 +1881,6 @@ struct Room {
     peek = f->key;
   }
   void down() {
-    if (!net.ready || n < 2 || n > 4)
-      return;
     if (settingsOpen) {
       for (const auto &sb : settingButtons)
         if (sb.r.has(mx, my)) {
@@ -1423,6 +1891,55 @@ struct Room {
         settingsOpen = false;
       return;
     }
+    if (menuOpen) {
+      for (const auto &mb : menuButtons)
+        if (mb.r.has(mx, my)) {
+          if (mb.action == 0) {
+            menuTab = mb.value;
+            menuError.clear();
+            if (menuTab == 2) refreshLobby();
+          } else if (mb.action == 1) {
+            menuModeIdx = mb.value;
+          } else if (mb.action == 2) {
+            menuSeats = 2 + mb.value;
+          } else if (mb.action == 3) {
+            menuAllHumans = (mb.value == 1);
+          } else if (mb.action == 4) {
+            createFromMenu();
+          } else if (mb.action == 5) {
+            joinFromMenu();
+          } else if (mb.action == 6) {
+            refreshLobby();
+          } else if (mb.action == 7 && mb.value >= 0 &&
+                     mb.value < int(lobbyRooms.size())) {
+            enterSavedRoom(lobbyRooms[mb.value].room,
+                           lobbyRooms[mb.value].invite);
+          } else if (mb.action == 8) {
+            toggleSettings();
+          } else if (mb.action == 9) {
+            game.running = false;
+          }
+          return;
+        }
+      return;
+    }
+    if (isLobbyWaiting()) {
+      if (pauseCopyRect.has(mx, my) && !net.roomInvite.empty()) {
+        SDL_SetClipboardText(net.roomInvite.c_str());
+        return;
+      }
+      if (pauseMenuRect.has(mx, my)) {
+        returnToMenu();
+        return;
+      }
+      return;
+    }
+    if (diceActive) {
+      diceActive = false;
+      return;
+    }
+    if (!net.ready || n < 2 || n > 4)
+      return;
     if (settingsButtonRect().has(mx, my)) {
       toggleSettings();
       return;
@@ -1608,9 +2125,59 @@ struct Room {
       return;
     }
     if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_L && !e.key.repeat &&
-        !stress) {
+        !stress && !menuOpen) {
       clearSelection();
       net.toggle();
+      return;
+    }
+    if (e.type == SDL_EVENT_TEXT_INPUT && menuOpen && menuTab == 1 &&
+        !settingsOpen) {
+      if (e.text.text && joinCode.size() < 32)
+        joinCode += e.text.text;
+      return;
+    }
+    if (menuOpen || isLobbyWaiting()) {
+      if (e.type == SDL_EVENT_MOUSE_MOTION) {
+        mx = e.motion.x;
+        my = e.motion.y;
+        game.controller = false;
+      } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                 e.button.button == SDL_BUTTON_LEFT) {
+        mx = e.button.x;
+        my = e.button.y;
+        game.controller = false;
+        down();
+      } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+        auto k = e.key.key;
+        if (k == SDLK_O || k == SDLK_F2) {
+          toggleSettings();
+          return;
+        }
+        if (settingsOpen) {
+          if (k == SDLK_ESCAPE) settingsOpen = false;
+          return;
+        }
+        if (menuOpen && menuTab == 1) {
+          if (k == SDLK_BACKSPACE && !joinCode.empty())
+            joinCode.pop_back();
+          else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
+            joinFromMenu();
+          else if (k == SDLK_V && (e.key.mod & SDL_KMOD_CTRL)) {
+            if (char *clip = SDL_GetClipboardText()) {
+              joinCode = trimCode(clip).substr(0, 32);
+              SDL_free(clip);
+            }
+          }
+        }
+      }
+      return;
+    }
+    if (diceActive &&
+        ((e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+          e.button.button == SDL_BUTTON_LEFT) ||
+         (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+          (e.key.key == SDLK_SPACE || e.key.key == SDLK_ESCAPE)))) {
+      diceActive = false;
       return;
     }
     if (!net.ready || n < 2 || n > 4)
@@ -1803,6 +2370,10 @@ int main(int argc, char **argv) try {
     room.net.me = 0;
   } else if (!room.net.start(cin))
     return 2;
+  if (room.net.menuMode || (argc >= 2 && string(argv[1]) == "--menu")) {
+    room.menuOpen = true;
+    room.refreshLobby();
+  }
   if (auto dir = getenv("HEARTH_FACES")) {
     ifstream mapping(string(dir) +
                      (room.stress ? "/stress.json" : "/names.json"));
@@ -1819,6 +2390,8 @@ int main(int argc, char **argv) try {
                                      SDL_WINDOW_HIGH_PIXEL_DENSITY);
   if (!window)
     throw runtime_error(SDL_GetError());
+  if (room.net.menuMode)
+    SDL_StartTextInput(window);
   auto context = SDL_GL_CreateContext(window);
   if (!context)
     throw runtime_error(SDL_GetError());
@@ -1963,6 +2536,8 @@ int main(int argc, char **argv) try {
     }
     SDL_GL_SwapWindow(window);
   }
+  if (room.net.menuMode)
+    room.net.leaveRoom(game.table);
   faces.stop();
   CardAudio::shutdown();
   if (game.pad)

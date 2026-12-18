@@ -30,7 +30,7 @@ A native C++20 / SDL3 / OpenGL 3.3 tabletop **Magic: The Gathering** client back
 
 | Path | Responsibility |
 | --- | --- |
-| `ux/` | Native OpenGL 3.3 renderer (`render.hpp`, `scene.vert`/`frag`), full-height table layout (`layout.hpp`), interruptible animations (`anim.hpp`), multiplayer client (`multi.cpp`), standalone practice client (`practice.cpp`), private Scryfall face cache helpers (`faces.py`, `precons.py`), room launcher (`room_launch.py`), and crowded stress fixture (`stress.py`). |
+| `ux/` | Native OpenGL 3.3 renderer (`render.hpp`, `scene.vert`/`frag`), full-height table layout (`layout.hpp`), interruptible animations (`anim.hpp`), multiplayer client & main menu (`multi.cpp`), standalone practice client (`practice.cpp`), private Scryfall face cache helpers (`faces.py`, `precons.py`), persistent menu launcher (`menu_launch.py`), room launcher (`room_launch.py`), and crowded stress fixture (`stress.py`). |
 | `league/` | Local loopback HTTPS room server (`server.py`), XMage JVM supervisor & journal replay (`engine.py`), private priority plans/stops/assisted `autoMana` (`priority.py`), and automated protocol/rules tests. |
 | `provider/` | Java adapter bridging XMage 1.4.63V2 (`Bridge.java`, `Project.java`, `Setup.java`, `ReplayIds.java`), rebuild script (`provider/build`), and package allowlist checker (`verify_package.py`). |
 | `assets/` | CC0 table textures (Poly Haven leather & rosewood) and recorded card cues (Kenney Casino Audio). No Magic artwork is stored in Git. |
@@ -76,6 +76,7 @@ From the repository root on Linux:
 
 | Command | Mode |
 | --- | --- |
+| `./table` | Opens the **Main Menu** to **Create**, **Join** (by invite code), or **Resume** persistent games. Games pause automatically on disconnect, allow only original players to rejoin, and play an animated **D20 dice roll** to determine turn order at game start. |
 | `./table --four` | Fresh 4-player XMage **Starter Commander** game (*Draconic Destruction*, *First Flight*, *Grave Danger*, *Token Triumph*) as Maple vs. 3 bots. |
 | `./table --two` / `./table --three` | Same with 2 or 3 seats. |
 | `./table --four --humans` | Independent authenticated local windows for each seat (works with `--two` / `--three`). |
