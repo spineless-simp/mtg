@@ -488,6 +488,27 @@ struct Room {
     if (!u.empty() && u.back() == '/') u.pop_back();
     return u;
   }
+  bool typingInMenu() const {
+    return menuOpen && !settingsOpen &&
+           (menuTab == 1 ||
+            (menuTab == 3 && (addingConnection || savedServers.empty())));
+  }
+  static string readPasteText() {
+    string out;
+    if (char *clip = SDL_GetClipboardText()) {
+      out = trimCode(clip);
+      SDL_free(clip);
+    }
+#ifndef _WIN32
+    if (out.empty()) {
+      if (char *prim = SDL_GetPrimarySelectionText()) {
+        out = trimCode(prim);
+        SDL_free(prim);
+      }
+    }
+#endif
+    return out;
+  }
   string *activeRemoteField() {
     if (remoteField == 0) return &remoteUrl;
     if (remoteField == 1) return &remoteUser;
@@ -2749,8 +2770,9 @@ struct Room {
       net.toggle();
       return;
     }
-    if (e.type == SDL_EVENT_TEXT_INPUT && menuOpen &&
-        (menuTab == 1 || menuTab == 3) && !settingsOpen && e.text.text) {
+    if (e.type == SDL_EVENT_TEXT_INPUT && typingInMenu() && e.text.text) {
+      if (SDL_GetModState() & (SDL_KMOD_CTRL | SDL_KMOD_GUI))
+        return;
       if (menuTab == 1) {
         if (joinCode.size() < 32)
           joinCode += e.text.text;
@@ -2772,40 +2794,57 @@ struct Room {
         my = e.button.y;
         game.controller = false;
         down();
-      } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+      } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                 e.button.button == SDL_BUTTON_MIDDLE && typingInMenu()) {
+        mx = e.button.x;
+        my = e.button.y;
+        down();
+        string clip = readPasteText();
+        if (!clip.empty()) {
+          if (menuTab == 1)
+            joinCode = clip.substr(0, 32);
+          else if (string *dst = activeRemoteField()) {
+            size_t lim = remoteField == 0 ? 128 : remoteField == 1 ? 24 : 128;
+            *dst = clip.substr(0, lim);
+          }
+        }
+      } else if (e.type == SDL_EVENT_KEY_DOWN) {
         auto k = e.key.key;
-        if (k == SDLK_O || k == SDLK_F2) {
+        const bool typing = typingInMenu();
+        if (!e.key.repeat &&
+            (k == SDLK_F2 || (k == SDLK_O && !typing))) {
           toggleSettings();
           return;
         }
         if (settingsOpen) {
-          if (k == SDLK_ESCAPE) settingsOpen = false;
+          if (!e.key.repeat && k == SDLK_ESCAPE) settingsOpen = false;
           return;
         }
+        const bool pasteMod = (e.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI)) != 0;
         if (menuOpen && menuTab == 1) {
           if (k == SDLK_BACKSPACE && !joinCode.empty())
             joinCode.pop_back();
-          else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
+          else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER))
             joinFromMenu();
-          else if (k == SDLK_V && (e.key.mod & SDL_KMOD_CTRL)) {
-            if (char *clip = SDL_GetClipboardText()) {
-              joinCode = trimCode(clip).substr(0, 32);
-              SDL_free(clip);
-            }
+          else if (!e.key.repeat && k == SDLK_V && pasteMod) {
+            string clip = readPasteText();
+            if (!clip.empty())
+              joinCode = clip.substr(0, 32);
           }
-        } else if (menuOpen && menuTab == 3) {
+        } else if (menuOpen && menuTab == 3 &&
+                   (addingConnection || savedServers.empty())) {
           string *dst = activeRemoteField();
-          if (k == SDLK_TAB) {
+          if (!e.key.repeat && k == SDLK_TAB) {
             remoteField = (remoteField + ((e.key.mod & SDL_KMOD_SHIFT) ? 3 : 1)) % 4;
           } else if (k == SDLK_BACKSPACE && dst && !dst->empty()) {
             dst->pop_back();
-          } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) {
+          } else if (!e.key.repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER)) {
             connectRemoteAuth(false);
-          } else if (k == SDLK_V && (e.key.mod & SDL_KMOD_CTRL) && dst) {
-            if (char *clip = SDL_GetClipboardText()) {
+          } else if (!e.key.repeat && k == SDLK_V && pasteMod && dst) {
+            string clip = readPasteText();
+            if (!clip.empty()) {
               size_t lim = remoteField == 0 ? 128 : remoteField == 1 ? 24 : 128;
-              *dst = trimCode(clip).substr(0, lim);
-              SDL_free(clip);
+              *dst = clip.substr(0, lim);
             }
           }
         }

@@ -520,9 +520,16 @@ int main() {
   sr.net.menuMode = true;
   sr.menuOpen = true;
   sr.menuTab = 3;
+  sr.addingConnection = true;
   sr.remoteField = 0;
   sr.remoteUrl.clear();
   sr.remoteUser.clear();
+  // Pressing 'O' while typing in the URL field must NOT hijack input for Settings.
+  SDL_Event oKey{};
+  oKey.type = SDL_EVENT_KEY_DOWN;
+  oKey.key.key = SDLK_O;
+  sr.event(oKey);
+  assert(!sr.settingsOpen);
   SDL_Event rtxt{};
   rtxt.type = SDL_EVENT_TEXT_INPUT;
   rtxt.text.text = "a.ts.net";
