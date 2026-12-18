@@ -400,7 +400,8 @@ struct Room {
     }
     w /= 1 + (p.y - 400) * .00018f;
     if (f.slot || f.hidden)
-      card(f.slot, p, w, 3 + k * 19, hand ? -.337f : 0);
+      card(f.slot, p, w, 3 + k * 19, hand ? -.337f : 0, 0, true,
+           f.zone == "board" && f.sick && !f.hidden);
     else {
       quad(4, p, w, w * 1.39, 1, 0, 0x2e302c);
       title(f.name, p.x, p.y, 14, w - 5);
@@ -424,10 +425,6 @@ struct Room {
         line(x, y, bw + 2, bh, 0xe4c995, .93);
         line(x, y, bw, max(1.f, bh - 2), 0x11110f, 1);
         title(f.power, x, y, bh - 1, bw - 1, paper, false);
-      }
-      if (f.sick) {
-        disk(p.x + w * .34f, p.y - w * .43f, 6, 0x121a20);
-        disk(p.x + w * .34f, p.y - w * .43f, 4, 0x93c9ef);
       }
     }
   }
@@ -456,7 +453,7 @@ struct Room {
             x, 690, 17, 265, paper, false);
       title("Right-click to inspect", x, 724, 16, 260, 0xc5b599, false);
       if (stress)
-        title("Blue dot   ·   Summoning sickness", x, 759, 14, 265, 0x93c9ef,
+        title("Grayscale   ·   Summoning sickness", x, 759, 14, 265, paper,
               false);
       return;
     }

@@ -164,7 +164,7 @@ void setup() {
 }
 float timeNow;
 void card(int i, Pose p, float w, float z, float pitch = 0, float roll = 0,
-          bool shadow = true) {
+          bool shadow = true, bool grayscale = false) {
   float h = w * 936 / 672;
   if (shadow) {
     float blur = 4 + z * .24f;
@@ -176,7 +176,7 @@ void card(int i, Pose p, float w, float z, float pitch = 0, float roll = 0,
   quad(4, p, w + 1.7, h + 1.7, z, 0, 0x120f10, 1, pitch, roll);
   auto id = faces.get(i);
   quad(!i || (!id && !faces.done()) ? 3
-       : id                         ? 2
+       : id                         ? (grayscale ? 8 : 2)
                                     : 4,
        p, w, h, z, id, 0x343637, 1, pitch, roll);
   if (i && !id && faces.done())

@@ -65,7 +65,7 @@ Close all windows in the chosen mode and relaunch for a fresh match. The supervi
 
 1. Choose Maple if asked who starts. Select Keep or Mulligan. Check the commander and face-down opposing hands. Click a name or open battlefield to focus. Click the header again or press Esc to return. Right-click a face to inspect. Click graveyard, exile or command to browse occupied zones. Library identities remain hidden.
 2. Use the legal choices at lower right or keys 1–4. Page Up/Down or the wheel over the choices changes the page. Space passes only at a live priority prompt. Drag an eligible Swamp to your own region when legal. Rearrange the hand by dropping back in the fan. In manual mode click a permanent to tap, Shift-drop for face down, F to flip, C or Shift+C for counters, G to discard, R to show, H to return, D to draw and +/- for life.
-3. In the separate crowded layout, click a token count to expand that seat, E to toggle grouping, right-click to inspect and Esc to back out. A blue dot indicates summoning sickness. Controller stick or D-pad moves, A picks or confirms, B backs out and Y inspects. Full directional focus and platform testing remain at UX5.
+3. In the separate crowded layout, click a token count to expand that seat, E to toggle grouping, right-click to inspect and Esc to back out. Grayscale battlefield faces indicate summoning sickness. Inspection retains full color. Controller stick or D-pad moves, A picks or confirms, B backs out and Y inspects. Full directional focus and platform testing remain at UX5.
 
 ### Design and authority
 

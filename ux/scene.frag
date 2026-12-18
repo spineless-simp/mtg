@@ -98,10 +98,11 @@ void main(){
    float d=sd(local,shape.xy*.5-vec2(tint.r),shape.x*.048);
    result=vec4(.009,.005,.009,tint.a*(1.-smoothstep(-tint.r,tint.r,d)));return;
  }
- if(mode==2 || mode==3 || mode==4){
+ if(mode==8 || mode==2 || mode==3 || mode==4){
    float alpha=1.-smoothstep(-.7,.1,edge);
    vec3 color=tint.rgb;
    if(mode==2)color=texture(tex,uv).rgb;
+   if(mode==8)color=vec3(dot(texture(tex,uv).rgb,vec3(.2126,.7152,.0722)));
    if(mode==3){
      vec2 a=(uv-.5)*vec2(112,156);
      color=vec3(.037,.096,.14)+.075*texture(grain,a/165.).rrr;
