@@ -100,14 +100,15 @@ struct Room {
       f.name = obj["name"].asString();
       f.slot = names.get(f.name, 0).asInt();
       f.power = obj["pt"].asString();
-      f.sick = obj["sick"].asBool();
+      f.sick = zone == "board" && obj["sick"].asBool() &&
+               Layout::isCreature(obj["type"].asString());
       auto keys = obj["counters"].getMemberNames();
       if (!keys.empty())
         f.counter = obj["counters"][keys.front()].asString();
       f.meta = f.power;
       if (obj["damage"].asInt())
         f.meta += "  Damage " + obj["damage"].asString();
-      if (obj["sick"].asBool())
+      if (f.sick)
         f.meta += "  Summoning sickness";
       if (obj["token"].asBool())
         f.meta += "  Token";

@@ -47,6 +47,19 @@ int main() {
   assert(r.zoneSeat == 0 && r.zoneIndex == 3);
   pad(SDL_GAMEPAD_BUTTON_EAST);
   assert(r.zoneSeat < 0);
+  J permanent;
+  permanent["id"] = "test";
+  permanent["sick"] = true;
+  for (auto type : {"Basic Land  - Forest", "Land", "Artifact", "Creature Land",
+                    "Artifact Creature — Golem", "Creature  - Dragon"}) {
+    permanent["type"] = type;
+    auto face = r.item(0, "board", permanent, 1);
+    bool creature = string(type).find("Creature") != string::npos;
+    assert(face.sick == creature);
+    assert((face.meta.find("Summoning sickness") != string::npos) == creature);
+  }
+  permanent["sick"] = false;
+  assert(!r.item(0, "board", permanent, 1).sick);
   J hidden;
   hidden["id"] = "";
   hidden["name"] = "Swamp";

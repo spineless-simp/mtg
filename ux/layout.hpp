@@ -232,9 +232,14 @@ inline std::vector<Spot> pack(Rect board, const std::vector<Item> &items,
   return result;
 }
 // Only public card types determine placement. Creature lands fight up front.
+inline bool isCreature(const std::string &type) {
+  // XMage uses a hyphen and Scryfall uses an em dash before subtypes.
+  auto end = std::min(type.find(" - "), type.find("—"));
+  return type.find("Creature") < end;
+}
 inline int lane(std::string type) {
+  if (isCreature(type)) return 0;
   type = type.substr(0, type.find("—"));
-  if (type.find("Creature") != std::string::npos) return 0;
   return type.find("Land") != std::string::npos ? 2 : 1;
 }
 inline std::vector<Spot> battlefield(Rect board, const std::vector<Item>& items,
