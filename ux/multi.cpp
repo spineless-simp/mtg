@@ -37,6 +37,80 @@ string counters(const J &map) {
       out += (out.empty() ? "" : "  ") + key + " " + map[key].asString();
   return out;
 }
+// Translate only at draw time. The original prompt, links and answer indices
+// remain authoritative for mouse, keyboard and controller submissions.
+struct TableCopy {
+  const J &view;
+  const J &prompt;
+  string step, message, type;
+  bool mine, pending, passing;
+  TableCopy(const J &state, int me)
+      : view(state), prompt(state["prompt"]), step(state["phase"].asString()),
+        message(prompt["message"].asString()), type(prompt["type"].asString()),
+        mine(state["active"] == me), pending(!state["stack"].empty()),
+        passing(type == "SELECT" && prompt["options"][0] == "Pass priority") {}
+
+  string phase() const {
+    static const map<string,string> names = {
+      {"Starting game","Getting started"}, {"untap step","Untap"},
+      {"upkeep","Upkeep"}, {"draw step","Draw"},
+      {"precombat main step","Main phase"}, {"begin combat step","Combat"},
+      {"declare attackers step","Attackers"}, {"declare blockers step","Blockers"},
+      {"first combat damage","First strike damage"}, {"combat damage step","Combat damage"},
+      {"end of combat step","End of combat"}, {"postcombat main step","Second main phase"},
+      {"end turn step","End step"}, {"end step","End step"}, {"cleanup step","Cleanup"}};
+    auto it = names.find(step);
+    return it == names.end() ? step : it->second;
+  }
+  string next() const {
+    if (pending) return "Let it resolve";
+    if (!mine) return "Pass";
+    if (step == "precombat main step") return "To combat";
+    if (step == "postcombat main step") return "To end step";
+    if (step == "upkeep") return "To draw";
+    if (step == "draw step") return "To main phase";
+    if (step == "begin combat step") return "To attackers";
+    if (step == "end of combat step") return "To second main phase";
+    return "Next";
+  }
+  string question() const {
+    if (passing) {
+      if (pending) return "Respond?";
+      if (!mine) return "Make a play?";
+      if (step == "precombat main step") return "Make a play or move to combat";
+      if (step == "postcombat main step") return "Make a play or move to the end step";
+      return "Make a play or continue";
+    }
+    if (type == "ASK" && message.find("ulligan") != string::npos &&
+        prompt["options"].size() == 2 && prompt["options"][1] == "Keep")
+      return "Keep this hand?";
+    if (type == "SELECT" && message == "Select attackers") return "Who will attack?";
+    if (type == "SELECT" && message == "Select blockers") return "Who will block?";
+    return message;
+  }
+  string action(int i) const {
+    auto label = clean(prompt["options"][i].asString());
+    if (passing && i == 0) return next();
+    if (type == "SELECT" && label == "Done") {
+      if (message == "Select attackers") return "Finish choosing attackers";
+      if (message == "Select blockers") return "Finish choosing blockers";
+    }
+    if (type == "ASK" && message.find("ulligan") != string::npos) {
+      if (label == "Keep") return "Keep hand";
+    }
+    if (!passing || i >= int(prompt["links"].size()) || label.starts_with("Untap "))
+      return label;
+    const auto &id = prompt["links"][i];
+    if (id.asString().empty()) return label;
+    for (const auto &card : view["hand"])
+      if (card["id"] == id && !card["down"].asBool()) return "Play " + label;
+    for (const auto &seat : view["seats"])
+      for (const auto &card : seat["board"])
+        if (card["id"] == id && !card["down"].asBool()) return "Use " + label;
+    return label;
+  }
+};
+
 struct Face {
   int who = -1, slot = 0, num = 0, parent = 0, count = 1;
   string zone, key, name, meta;
@@ -317,9 +391,9 @@ struct Room {
       pool = "Mana 0";
     title(pool, x + 259, y, 15, 73, 0xe3d6bd, false);
     string mark = owner["lost"].asBool() ? "Out"
-                  : active && priority   ? "Turn + priority"
+                  : active && priority   ? "Playing"
                   : active               ? "Turn"
-                  : priority             ? "Priority"
+                  : priority             ? "Can respond"
                                          : "";
     title(mark, x + b.w - 53, y, 16, 102, amber);
     if (b.w > 550) {
@@ -436,11 +510,13 @@ struct Room {
     quad(12, {x, 692}, 602, 390, 0, 0, 0x090909, .94);
     if (!net.warning.empty())
       title(net.warning, x, 588, 16, 290, 0xffb697);
-    string phase = engine ? v()["phase"].asString() : "Free table";
+    TableCopy copy(v(), net.me);
+    string phase = engine ? copy.phase() : "Free table";
     if (phase.empty())
       phase = "Commander";
     if (turn() >= 0)
-      phase = player(turn())["name"].asString() + "  ·  " + phase;
+      phase = (turn() == net.me ? "Your turn" : player(turn())["name"].asString() + "’s turn") +
+              "  ·  " + phase;
     title(phase, x, 612, 19, 290, amber);
     auto &p = v()["prompt"];
     auto &opts = p["options"];
@@ -465,18 +541,18 @@ struct Room {
       return;
     }
     if (net.warning.empty() && !v()["stack"].empty())
-      title("Stack   " + v()["stack"][0]["name"].asString(), x, 590, 16, 280);
+      title("Pending   ·   " + v()["stack"][0]["name"].asString(), x, 590, 16, 280);
     if (opts.empty()) {
       string msg =
           v()["engine"] == "Finished" ? v()["result"].asString()
-          : v()["paused"].asBool()    ? "Table suspended"
+          : v()["paused"].asBool()    ? "Game paused"
           : v()["actor"].asInt() >= 0
               ? player(v()["actor"].asInt())["name"].asString() + " is deciding"
               : v()["engine"].asString();
       title(msg, x, 683, 19, 284);
       return;
     }
-    title(p["message"].asString(), x, 638, 16, 285, paper, false);
+    title(copy.question(), x, 638, 16, 285, paper, false);
     int pages = (opts.size() + 3) / 4;
     page = clamp(page, 0, pages - 1);
     for (int j = 0; j < 4; j++) {
@@ -492,7 +568,7 @@ struct Room {
         quad(12, {x, y}, 390, 52, 0, 0, 0xb98744, .46);
       line(x, y + 14, 252, 1, 0xb68d56, .46);
       badge(x - 119, y, to_string(j + 1), over ? paper : amber, 11);
-      title(clean(opts[index].asString()), x + 5, y, 18, 223,
+      title(copy.action(index), x + 5, y, 18, 223,
             over ? 0xffffff : paper);
       if (over && index < int(p["links"].size()) &&
           !p["links"][index].asString().empty()) {

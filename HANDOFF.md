@@ -22,3 +22,5 @@ The branch head after ux2-playtest contains the desktop changes. Chris requested
 ## UX2 Starter Commander follow-up
 
 Summoning sickness now renders grayscale. Chris found the training lists repetitive. The default ./table --four now launches Draconic Destruction, First Flight, Grave Danger and Token Triumph in that order. Use --training for old fixtures. Modes have separate saved state. Read UX.md for validation and limitations. Still awaiting UX2 review.
+
+UX2 wording feedback — TableCopy in ux/multi.cpp translates the displayed phase, prompts and actions. Keep protocol strings and answer indices unchanged. Tests in tests/ux2_controls.cpp cover Forest, pending spells, opposing turns and target selection. Unrecognized card-specific questions retain engine wording. The UX2 gate is still open.

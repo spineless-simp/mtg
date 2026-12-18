@@ -5,6 +5,35 @@
 #include <cassert>
 
 int main() {
+  J state;
+  state["active"] = 0;
+  state["phase"] = "precombat main step";
+  auto &prompt = state["prompt"];
+  prompt["type"] = "SELECT";
+  prompt["message"] = "Play spells and abilities";
+  prompt["options"][0] = "Pass priority";
+  prompt["options"][1] = "Forest";
+  prompt["links"][1] = "land";
+  state["hand"][0]["id"] = "land";
+  auto original = state;
+  TableCopy mainPhase(state, 0);
+  assert(mainPhase.phase() == "Main phase");
+  assert(mainPhase.action(0) == "To combat");
+  assert(mainPhase.action(1) == "Play Forest");
+  assert(TableCopy(state, 1).action(0) == "Pass");
+  assert(original == state);
+  state["stack"][0]["name"] = "Lightning Bolt";
+  assert(TableCopy(state, 0).action(0) == "Let it resolve");
+  assert(TableCopy(state, 1).question() == "Respond?");
+  state["stack"].clear();
+  state["phase"] = "postcombat main step";
+  assert(TableCopy(state, 0).action(0) == "To end step");
+  prompt["options"][0] = "Done";
+  prompt["message"] = "Select attackers";
+  assert(TableCopy(state, 0).action(0) == "Finish choosing attackers");
+  prompt["type"] = "PICK_TARGET";
+  assert(TableCopy(state, 0).action(1) == "Forest");
+  cout << "PASS contextual labels and unchanged answer data\n";
   Room r;
   cin >> r.net.view;
   r.net.me = 0;
