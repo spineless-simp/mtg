@@ -809,15 +809,19 @@ function renderTable(v) {
       <span>Deck ${mySeat.deck ?? 0}</span>
     </div>`;
 
-  // Bottom horizontal hand row
+  // Bottom horizontal hand row — skip DOM rebuild when hand cards and legality are unchanged
   const handEl = $("local-hand");
-  handEl.innerHTML = "";
-  (v.hand || []).forEach((obj) => {
-    const li = linkedIndex(obj);
-    const el = makeCardEl(obj, { zone: "hand", owner: me, legalIdx: li });
-    wireHandCard(el, obj, li);
-    handEl.appendChild(el);
-  });
+  const handItems = (v.hand || []).map((obj) => ({ obj, li: linkedIndex(obj) }));
+  const handKey = `${me}|${handItems.map(({ obj, li }) => `${obj.id ?? obj}:${obj.name ?? ""}:${li}`).join(",")}`;
+  if (handEl.dataset.handKey !== handKey) {
+    handEl.dataset.handKey = handKey;
+    handEl.innerHTML = "";
+    handItems.forEach(({ obj, li }) => {
+      const el = makeCardEl(obj, { zone: "hand", owner: me, legalIdx: li });
+      wireHandCard(el, obj, li);
+      handEl.appendChild(el);
+    });
+  }
   layoutHandFan();
 
   // Local battlefield
@@ -852,8 +856,10 @@ function layoutHandFan() {
     const step = Math.max(36, (avail - cardW) / (n - 1));
     marginLeft = Math.min(normalGap, step - cardW);
   }
+  const nextMargin = (i) => (i === 0 ? "0px" : `${marginLeft.toFixed(1)}px`);
   cards.forEach((c, i) => {
-    c.style.marginLeft = i === 0 ? "0px" : `${marginLeft.toFixed(1)}px`;
+    const val = nextMargin(i);
+    if (c.style.marginLeft !== val) c.style.marginLeft = val;
   });
 }
 
