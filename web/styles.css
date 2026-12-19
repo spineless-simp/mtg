@@ -1422,15 +1422,51 @@ body.opp-tabletop #opponents-row .pending-stack {
   color: var(--paper);
   margin-bottom: 14px;
 }
+#ability-overlay.mulligan-mode .ability-stage {
+  width: min(1320px, 96vw);
+}
+#ability-overlay.peeking {
+  background: transparent;
+  backdrop-filter: none;
+  pointer-events: none;
+  align-items: flex-start;
+  padding-top: 64px;
+}
+#ability-overlay.peeking .ability-stage {
+  width: auto;
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 1.5px solid var(--amber);
+  background: rgba(14, 12, 9, 0.94);
+  pointer-events: auto;
+}
+#ability-overlay.peeking .ability-card-wrap,
+#ability-overlay.peeking .ability-options {
+  display: none;
+}
 .ability-card-wrap {
   display: flex;
   justify-content: center;
   margin-bottom: 16px;
 }
-.ability-card-wrap .card {
-  width: min(220px, 48vw);
+.ability-card-wrap.hand-spread {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  max-width: 100%;
+}
+.ability-card-wrap.hand-spread .card {
+  width: clamp(128px, 12vw, 196px);
   height: auto;
-  max-height: 34vh;
+  max-height: 46vh;
+  aspect-ratio: 672 / 936;
+  cursor: pointer;
+}
+.ability-card-wrap .card {
+  width: min(240px, 50vw);
+  height: auto;
+  max-height: 36vh;
   max-width: none;
   border-color: var(--amber);
   box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.78), 0 0 34px rgba(247, 205, 130, 0.32), 0 18px 40px rgba(0, 0, 0, 0.85);
@@ -1444,6 +1480,20 @@ body.opp-tabletop #opponents-row .pending-stack {
   margin-bottom: 12px;
   max-height: 40vh;
   overflow-y: auto;
+}
+.ability-options.row {
+  flex-direction: row;
+  justify-content: center;
+  max-width: 480px;
+}
+.ability-options.row .ability-opt-btn {
+  justify-content: center;
+}
+.ability-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
 }
 .ability-opt-btn {
   display: flex;

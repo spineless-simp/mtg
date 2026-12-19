@@ -830,7 +830,7 @@ function renderTable(v) {
       <span class="seat-dot"></span>
       <span class="seat-name">${esc(mySeat.name)} (You)</span>
       ${isMyTurn ? '<span class="turn-pill">Your Turn</span>' : ""}
-      ${v.engine && v.actor === me && !isMyTurn ? '<span class="turn-pill respond">Respond</span>' : ""}
+      ${v.engine && v.actor === me && !isMyTurn && stack.length > 0 ? '<span class="turn-pill respond">Respond</span>' : ""}
     </div>
     <div class="seat-stats">
       ${manaPool ? `<span class="mana-tag">${manaPool}</span>` : ""}
@@ -1746,6 +1746,7 @@ function findSourceCardForAbility(v, prompt) {
 
 function maybeOpenAbilityModal(v) {
   const prompt = v?.prompt;
+  const isMulligan = Boolean(prompt && (prompt.meta?.step === "mulligan" || (prompt.type === "ASK" && String(prompt.message || "").toLowerCase().includes("ulligan"))));
   const eligible = Boolean(
     v && v.engine && !state.diceActive &&
     $("lobby-overlay").hidden && $("menu-overlay").hidden &&
@@ -1765,22 +1766,38 @@ function maybeOpenAbilityModal(v) {
   const cp = $("center-prompt");
   if (cp) cp.hidden = true;
 
+  const overlay = $("ability-overlay");
+  overlay.classList.remove("peeking");
+  overlay.classList.toggle("mulligan-mode", isMulligan);
+
   $("ability-heading").textContent = modalHeadingFor(prompt);
   $("ability-subtitle").textContent = promptSubtitleFor(prompt, v);
 
-  const src = findSourceCardForAbility(v, prompt);
   const cardWrap = $("ability-card-wrap");
   cardWrap.innerHTML = "";
-  if (src) {
-    cardWrap.appendChild(makeCardEl(src.obj, { zone: src.zone, owner: src.owner, showTip: false }));
+  cardWrap.classList.toggle("hand-spread", isMulligan);
+  if (isMulligan && Array.isArray(v.hand) && v.hand.length) {
+    v.hand.forEach((obj) => {
+      const c = makeCardEl(obj, { zone: "hand", owner: v.me, showTip: false });
+      c.addEventListener("click", () => openInspect(obj, v.me, "hand"));
+      cardWrap.appendChild(c);
+    });
     cardWrap.hidden = false;
   } else {
-    cardWrap.hidden = true;
+    const src = findSourceCardForAbility(v, prompt);
+    if (src) {
+      cardWrap.appendChild(makeCardEl(src.obj, { zone: src.zone, owner: src.owner, showTip: false }));
+      cardWrap.hidden = false;
+    } else {
+      cardWrap.hidden = true;
+    }
   }
 
   const optsEl = $("ability-options");
   optsEl.innerHTML = "";
-  const srcName = src ? stripSuffix(src.obj?.name || "").trim() : "";
+  if (isMulligan) optsEl.classList.add("row");
+  else optsEl.classList.remove("row");
+  const srcName = (!isMulligan && cardWrap.querySelector(".card")) ? (cardWrap.querySelector(".card").dataset.artName || "") : "";
   prompt.options.forEach((raw, idx) => {
     const isCancel = raw === "Cancel" || raw === "Cancel payment" || raw === "Done / cancel";
     const btn = document.createElement("button");
@@ -1806,7 +1823,11 @@ function maybeOpenAbilityModal(v) {
 function closeAbilityModal() {
   state.abilityOpen = false;
   state.abilitySeq = -1;
-  $("ability-overlay").hidden = true;
+  const overlay = $("ability-overlay");
+  overlay.classList.remove("peeking", "mulligan-mode");
+  overlay.hidden = true;
+  const peekBtn = $("ability-peek-btn");
+  if (peekBtn) peekBtn.textContent = "Peek Board";
 }
 
 // ---------- Menu / Auth / Polling ----------
@@ -2104,6 +2125,11 @@ function wireEvents() {
   $("dice-overlay").addEventListener("click", skipDiceRoll);
   $("respond-yes-btn").addEventListener("click", () => dismissRespond(false));
   $("respond-pass-btn").addEventListener("click", () => dismissRespond(true));
+  $("ability-peek-btn")?.addEventListener("click", () => {
+    const ov = $("ability-overlay");
+    ov.classList.toggle("peeking");
+    $("ability-peek-btn").textContent = ov.classList.contains("peeking") ? "Back to Choice" : "Peek Board";
+  });
   $("inspect-overlay").addEventListener("click", () => { $("inspect-overlay").hidden = true; });
   $("zone-close-btn").addEventListener("click", () => { $("zone-overlay").hidden = true; });
   $("zone-overlay").addEventListener("click", (e) => {
