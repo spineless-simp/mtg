@@ -54,7 +54,13 @@ const state = {
   roomId: "",
   roomInvite: "",
   view: null,
+  lastRoom: "",
   lastRev: -1,
+  lastRenderKey: "",
+  lastLobbyKey: "",
+  waitingKey: "",
+  waitingSince: 0,
+  waitTimer: null,
   submittedSeq: -1,
   browsing: false,
   historyOpen: false,
@@ -76,7 +82,7 @@ const state = {
   respondStart: 0,
   respondPausedMs: 0,
   respondPauseAt: 0,
-  respondRaf: 0,
+  respondTimer: null,
   dismissedRespond: new Set(),
   // Visual diff positions for flights
   prevRects: new Map(),
@@ -161,19 +167,34 @@ async function sendAction(cmd, extra = {}) {
   return res;
 }
 
-async function answerPrompt(index) {
+async function answerPrompt(index, retried = false) {
   const v = state.view;
-  if (!v || !v.engine || v.actor !== v.me || !v.prompt) return;
-  if (state.submittedSeq === v.sequence) return;
-  if (index < 0 || index >= v.prompt.options.length) return;
-  state.submittedSeq = v.sequence;
+  if (!v || !v.engine || v.actor !== v.me || !v.prompt) return false;
+  const seq = v.sequence;
+  if (state.submittedSeq === seq) return false;
+  if (index < 0 || index >= v.prompt.options.length) return false;
+  state.submittedSeq = seq;
   playCue("place");
   const res = await sendAction("answer", {
-    sequence: v.sequence,
+    sequence: seq,
     index,
     planVersion: v.priority ? v.priority.version : 0,
   });
-  if (res && res.error) state.submittedSeq = -1;
+  if (res && res.error) {
+    state.submittedSeq = -1;
+    if (!retried && String(res.error).includes("Stale view") && state.roomId) {
+      try {
+        const fresh = await rpc({ op: "view", room: state.roomId });
+        if (fresh && !fresh.error && fresh.seats) applyView(fresh);
+        if (state.view && state.view.sequence === seq && state.view.actor === state.view.me &&
+            state.view.prompt && index < state.view.prompt.options.length) {
+          return answerPrompt(index, true);
+        }
+      } catch {}
+    }
+    return false;
+  }
+  return Boolean(res && !res.error);
 }
 
 async function sendPlan(mode, point) {
@@ -529,7 +550,52 @@ function spawnFlight(layer, from, to, key, dur, hidden) {
 }
 
 // ---------- Rendering ----------
+function buildLobbyKey(v) {
+  const roster = (v.roster || []).map((r) => `${r.seat}:${r.name}:${r.present ? 1 : 0}:${r.original ? 1 : 0}`).join(",");
+  return `${v.room}|${v.rev}|${v.inLobby ? 1 : 0}|${v.waitingForJoin ? 1 : 0}|${v.paused ? 1 : 0}|${v.allPresent ? 1 : 0}|${v.host || ""}|${v.isResume ? 1 : 0}|${v.engineError || ""}|${roster}`;
+}
+
+function buildRenderKey(v) {
+  const histLen = Array.isArray(v.history) ? v.history.length : 0;
+  const prVer = v.priority ? v.priority.version : 0;
+  return `${v.room}|${v.rev}|${v.engine || ""}|${v.sequence || 0}|${v.paused ? 1 : 0}|${state.browsing ? 1 : 0}|${prVer}|${histLen}|${v.engineError || ""}`;
+}
+
+function syncWaitTimer(v) {
+  const waiting = Boolean(
+    v && v.engine && v.engine !== "Finished" && !v.paused &&
+    v.actor >= 0 && v.actor !== v.me
+  );
+  if (!waiting) {
+    state.waitingKey = "";
+    state.waitingSince = 0;
+    if (state.waitTimer) { clearInterval(state.waitTimer); state.waitTimer = null; }
+    return;
+  }
+  const key = `${v.room}|${v.sequence}|${v.actor}`;
+  if (key !== state.waitingKey) {
+    state.waitingKey = key;
+    state.waitingSince = Date.now();
+  }
+  if (!state.waitTimer) {
+    state.waitTimer = setInterval(() => {
+      const q = document.querySelector("#action-panel .panel-question[data-wait-name]");
+      if (!q || !state.waitingSince) return;
+      const secs = Math.max(0, Math.floor((Date.now() - state.waitingSince) / 1000));
+      const base = q.dataset.waitName;
+      q.textContent = secs > 0 ? `Waiting for ${base}... (${secs}s)` : `Waiting for ${base}...`;
+    }, 1000);
+  }
+}
+
 function applyView(v) {
+  // Ignore stale out-of-order responses for the same room so the board never jumps backward.
+  if (typeof v.rev === "number" && v.room && v.room === state.lastRoom && v.rev < state.lastRev) {
+    return;
+  }
+  if (v.room) state.lastRoom = v.room;
+  if (typeof v.rev === "number") state.lastRev = v.rev;
+
   state.view = v;
   if (v.invite) state.roomInvite = v.invite;
 
@@ -541,11 +607,18 @@ function applyView(v) {
   if (isLobby) {
     $("table").hidden = true;
     $("floating-settings-btn").hidden = false;
+    state.lastRenderKey = "";
+    syncWaitTimer(null);
     closeRespond();
-    renderLobbyOverlay(v);
+    const lkey = buildLobbyKey(v);
+    if (lkey !== state.lastLobbyKey) {
+      state.lastLobbyKey = lkey;
+      renderLobbyOverlay(v);
+    }
     if (v.engineError) $("lobby-error").textContent = v.engineError;
     return;
   }
+  state.lastLobbyKey = "";
   $("lobby-overlay").hidden = true;
 
   const seats = v.seats || [];
@@ -553,6 +626,8 @@ function applyView(v) {
     $("table").hidden = true;
     $("floating-settings-btn").hidden = false;
     $("menu-overlay").hidden = false;
+    state.lastRenderKey = "";
+    syncWaitTimer(null);
     if (!v.engineError) {
       setMenuMsg(v.engine ? `${v.engine}...` : "Starting game...", false);
     }
@@ -570,20 +645,27 @@ function applyView(v) {
   }
   if (v.engine) {
     state.lastSeq = v.sequence;
-    if (v.history) mergeHistory(v.history);
   }
   if (state.submittedSeq !== v.sequence) state.submittedSeq = -1;
 
-  const prevRects = captureRects();
-  const prevHands = new Map(state.prevHandCounts);
-  state.prevHandCounts.clear();
-  seats.forEach((s, i) => state.prevHandCounts.set(i, typeof s.hand === "number" ? s.hand : 0));
+  // Only rebuild the table DOM when game state actually changed.
+  // Rebuilding on every unchanged poll dropped mouse clicks and restarted CSS hover transitions.
+  const rkey = buildRenderKey(v);
+  if (rkey !== state.lastRenderKey) {
+    state.lastRenderKey = rkey;
+    if (v.engine && v.history) mergeHistory(v.history);
+    const prevRects = captureRects();
+    const prevHands = new Map(state.prevHandCounts);
+    state.prevHandCounts.clear();
+    seats.forEach((s, i) => state.prevHandCounts.set(i, typeof s.hand === "number" ? s.hand : 0));
 
-  renderTable(v);
-  const nextRects = captureRects();
-  launchFlights(prevRects, nextRects, prevHands, v);
-  state.prevRects = nextRects;
+    renderTable(v);
+    const nextRects = captureRects();
+    launchFlights(prevRects, nextRects, prevHands, v);
+    state.prevRects = nextRects;
+  }
 
+  syncWaitTimer(v);
   maybeStartDiceRoll(v);
   maybeOpenRespond(v);
 }
@@ -859,7 +941,15 @@ function renderActionPanel(v) {
     const who = v.actor >= 0 ? (v.seats[v.actor]?.name || "Opponent") : "Table";
     const q = document.createElement("div");
     q.className = "panel-question";
-    q.textContent = v.engine === "Finished" ? `Game over · ${v.result || ""}` : `Waiting for ${who}...`;
+    if (v.engine === "Finished") {
+      q.textContent = `Game over · ${v.result || ""}`;
+    } else if (v.paused) {
+      q.textContent = `Paused · waiting for ${who}`;
+    } else {
+      q.dataset.waitName = who;
+      const secs = state.waitingSince ? Math.max(0, Math.floor((Date.now() - state.waitingSince) / 1000)) : 0;
+      q.textContent = secs > 0 ? `Waiting for ${who}... (${secs}s)` : `Waiting for ${who}...`;
+    }
     panel.appendChild(q);
     return;
   }
@@ -931,14 +1021,25 @@ function wireHandCard(el, obj, legalIdx) {
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     unlockAudio();
+    const pid = e.pointerId;
     const startX = e.clientX, startY = e.clientY;
     let moved = false;
-    const onMove = (me) => {
-      if (Math.hypot(me.clientX - startX, me.clientY - startY) > 6) moved = true;
-    };
-    const onUp = (ue) => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+    };
+    const onMove = (me) => {
+      if (me.pointerId !== pid) return;
+      if (Math.hypot(me.clientX - startX, me.clientY - startY) > 6) moved = true;
+    };
+    const onCancel = (ce) => {
+      if (ce.pointerId !== pid) return;
+      cleanup();
+    };
+    const onUp = (ue) => {
+      if (ue.pointerId !== pid) return;
+      cleanup();
       if (legalIdx >= 0) {
         const boardRect = $("local-board").getBoundingClientRect();
         const droppedOnBoard = ue.clientX >= boardRect.left;
@@ -949,6 +1050,7 @@ function wireHandCard(el, obj, legalIdx) {
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   });
 }
 
@@ -961,6 +1063,7 @@ function wireBoardCard(el, obj, who, legalIdx) {
       if (who === v.me) sendAction("turn", { id: obj.id });
       return;
     }
+    const pid = e.pointerId;
     const isCombat = (declaringAttackers() || declaringBlockers()) && legalIdx >= 0;
     const r = el.getBoundingClientRect();
     const ox = r.left + r.width * 0.5;
@@ -968,7 +1071,14 @@ function wireBoardCard(el, obj, who, legalIdx) {
     const startX = e.clientX, startY = e.clientY;
     let moved = false;
     const line = $("target-line");
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      line.hidden = true;
+    };
     const onMove = (me) => {
+      if (me.pointerId !== pid) return;
       if (Math.hypot(me.clientX - startX, me.clientY - startY) > 8) moved = true;
       if (isCombat && moved) {
         const col = declaringAttackers() ? "#ff6b4a" : "#6fc7ff";
@@ -981,10 +1091,13 @@ function wireBoardCard(el, obj, who, legalIdx) {
         line.hidden = false;
       }
     };
+    const onCancel = (ce) => {
+      if (ce.pointerId !== pid) return;
+      cleanup();
+    };
     const onUp = (ue) => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      line.hidden = true;
+      if (ue.pointerId !== pid) return;
+      cleanup();
       if (legalIdx >= 0) {
         if (isCombat && moved) {
           const localTop = $("local-board").getBoundingClientRect().top;
@@ -998,6 +1111,7 @@ function wireBoardCard(el, obj, who, legalIdx) {
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   });
 }
 
@@ -1179,7 +1293,7 @@ function maybeOpenRespond(v) {
   state.respondOpen = true;
   state.respondSeq = v.sequence;
   state.respondStackId = topId;
-  state.respondStart = performance.now();
+  state.respondStart = Date.now();
   state.respondPausedMs = 0;
   state.respondPauseAt = 0;
 
@@ -1197,18 +1311,18 @@ function maybeOpenRespond(v) {
   $("respond-timer-wrap").hidden = secs <= 0;
   $("respond-overlay").hidden = false;
 
-  cancelAnimationFrame(state.respondRaf);
+  clearInterval(state.respondTimer);
   const tick = () => {
     if (!state.respondOpen) return;
     const totalSec = Number(state.settings.respondSec) || 0;
     const paused = !$("settings-overlay").hidden || state.historyOpen;
-    if (paused && !state.respondPauseAt) state.respondPauseAt = performance.now();
+    if (paused && !state.respondPauseAt) state.respondPauseAt = Date.now();
     if (!paused && state.respondPauseAt) {
-      state.respondPausedMs += performance.now() - state.respondPauseAt;
+      state.respondPausedMs += Date.now() - state.respondPauseAt;
       state.respondPauseAt = 0;
     }
     if (totalSec > 0) {
-      const ref = paused ? state.respondPauseAt : performance.now();
+      const ref = paused ? state.respondPauseAt : Date.now();
       const elapsed = Math.max(0, (ref - state.respondStart - state.respondPausedMs) / 1000);
       const rem = Math.max(0, totalSec - elapsed);
       const frac = Math.min(1, rem / totalSec);
@@ -1218,22 +1332,30 @@ function maybeOpenRespond(v) {
       $("respond-timer-label").textContent = paused ? "Timer paused" : `${rem.toFixed(1)}s remaining`;
       if (!paused && rem <= 0) {
         dismissRespond(true);
-        return;
       }
     }
-    state.respondRaf = requestAnimationFrame(tick);
   };
-  state.respondRaf = requestAnimationFrame(tick);
+  tick();
+  state.respondTimer = setInterval(tick, 100);
 }
 
-function dismissRespond(passNow) {
-  if (state.respondSeq >= 0) state.dismissedRespond.add(state.respondSeq);
+async function dismissRespond(passNow) {
+  const seq = state.respondSeq;
+  if (seq >= 0) state.dismissedRespond.add(seq);
   closeRespond();
-  if (passNow) answerPrompt(0);
+  if (passNow) {
+    const ok = await answerPrompt(0);
+    // If passing failed, do not strand the prompt behind dismissedRespond.
+    if (!ok && state.view && state.view.sequence === seq && state.view.actor === state.view.me) {
+      state.dismissedRespond.delete(seq);
+      maybeOpenRespond(state.view);
+    }
+  }
 }
 
 function closeRespond() {
-  cancelAnimationFrame(state.respondRaf);
+  clearInterval(state.respondTimer);
+  state.respondTimer = null;
   state.respondOpen = false;
   $("respond-overlay").hidden = true;
 }
@@ -1249,6 +1371,11 @@ function showMenu() {
   stopPolling();
   state.roomId = "";
   state.roomInvite = "";
+  state.lastRoom = "";
+  state.lastRev = -1;
+  state.lastRenderKey = "";
+  state.lastLobbyKey = "";
+  syncWaitTimer(null);
   state.view = null;
   state.fullHistory = [];
   state.seenRollRoom = "";
@@ -1341,6 +1468,11 @@ async function enterRoom(roomId, invite = "") {
   }
   state.roomId = roomId;
   state.roomInvite = invite || state.roomInvite;
+  state.lastRoom = roomId;
+  state.lastRev = -1;
+  state.lastRenderKey = "";
+  state.lastLobbyKey = "";
+  syncWaitTimer(null);
   state.seenRollRoom = "";
   state.fullHistory = [];
   state.submittedSeq = -1;
@@ -1349,19 +1481,20 @@ async function enterRoom(roomId, invite = "") {
   startPolling();
 }
 
+async function pollNow() {
+  if (!state.roomId || state.pollInFlight) return;
+  state.pollInFlight = true;
+  try {
+    const res = await rpc({ op: "view", room: state.roomId });
+    if (res && !res.error && res.seats) applyView(res);
+  } catch {}
+  state.pollInFlight = false;
+}
+
 function startPolling() {
   stopPolling();
-  const poll = async () => {
-    if (!state.roomId || state.pollInFlight) return;
-    state.pollInFlight = true;
-    try {
-      const res = await rpc({ op: "view", room: state.roomId });
-      if (res && !res.error && res.seats) applyView(res);
-    } catch {}
-    state.pollInFlight = false;
-  };
-  poll();
-  state.pollTimer = setInterval(poll, 220);
+  pollNow();
+  state.pollTimer = setInterval(pollNow, 220);
 }
 
 function stopPolling() {
@@ -1631,6 +1764,11 @@ function wireEvents() {
       if (state.view.prompt?.options?.[idx] !== undefined) answerPrompt(idx);
     }
     if (k === "d" && state.view && !state.view.engine) sendAction("draw");
+  });
+
+  // Refresh immediately when returning to the tab.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.roomId) pollNow();
   });
 
   // Notify server immediately on tab close so multi-human games pause cleanly.
