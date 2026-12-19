@@ -91,7 +91,7 @@ On first launch, `ux/precons.py` (for Starter Commander) or `ux/faces.py` (for p
 
 ### Hosting for Friends (Tailscale Funnel — no Tailscale required for friends)
 
-Only your server needs Python, Java, and XMage. Friends only run the native client (`hearth --remote` on Linux or `hearth.exe --remote` on Windows) — no Tailscale, port forwarding, Java, or XMage needed on their machines.
+Only your server needs Python and Java — `ux/host_server.py` automatically downloads and SHA-256-verifies the pinned XMage 1.4.63V2 server JARs and Starter Commander deck cache on first launch if missing (pass `--no-bootstrap` to skip). Friends only need a browser (or the native client `hearth --remote` / `hearth.exe --remote`) — no Tailscale, port forwarding, Java, or XMage needed on their machines.
 
 1. On your server:
    ```sh

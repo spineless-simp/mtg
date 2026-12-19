@@ -12,8 +12,10 @@ registration code with friends. Friends only need the native Hearth client:
 import argparse
 import os
 from pathlib import Path
+import shutil
 import signal
 import ssl
+import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +64,28 @@ def make_engine_factory(folder, starter_path):
     return start_engine
 
 
+def bootstrap_dependencies(starter_path, no_bootstrap=False):
+    if not shutil.which("java"):
+        print("WARNING: 'java' not found on PATH. Install a Java runtime (e.g. OpenJDK) to enable rules-enforced games.", flush=True)
+    if not no_bootstrap:
+        if not (engine.LIB / "mage-1.4.63.jar").is_file():
+            print(f"XMage cache missing at {engine.LIB}; bootstrapping pinned release...", flush=True)
+            res = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "provider/cache"), "--download", "--dest", str(engine.LIB)],
+                check=False,
+            )
+            if res.returncode != 0:
+                print("WARNING: Automatic XMage bootstrap failed; Free Play remains available.", flush=True)
+        if starter_path and starter_path.expanduser().resolve() == DEFAULT_STARTER.resolve() and not starter_path.is_file():
+            print(f"Starter Commander decks missing at {starter_path}; bootstrapping...", flush=True)
+            res = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "ux/precons.py"), "--decks-only"],
+                check=False,
+            )
+            if res.returncode != 0:
+                print("WARNING: Automatic Starter Commander deck bootstrap failed.", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Hearth headless server (Tailscale Funnel ready)")
     parser.add_argument("--state-dir", type=Path, default=default_state_dir(),
@@ -77,6 +101,8 @@ def main():
                         help="Seconds without heartbeat before auto-pausing (default 12)")
     parser.add_argument("--print-invite", action="store_true",
                         help="Print the server registration code and exit")
+    parser.add_argument("--no-bootstrap", action="store_true",
+                        help="Skip automatic download of missing XMage JARs and Starter Commander decks")
     args = parser.parse_args()
 
     os.umask(0o077)
@@ -90,6 +116,8 @@ def main():
     is_loopback = args.host in ("127.0.0.1", "::1", "localhost")
     if not is_loopback and not args.tls:
         raise SystemExit("Refusing to serve plain HTTP on non-loopback address; pass --tls or bind 127.0.0.1 behind Tailscale Funnel.")
+
+    bootstrap_dependencies(args.starter_decks, no_bootstrap=args.no_bootstrap)
 
     server.PRESENCE_TIMEOUT = max(4.0, args.presence_timeout)
     server.engine_factory = make_engine_factory(folder, args.starter_decks)
@@ -116,6 +144,15 @@ def main():
     print(f"State dir:         {folder}", flush=True)
     print(f"Registration code: {reg_code}", flush=True)
     print(f"Starter decks:     {args.starter_decks if args.starter_decks.is_file() else 'MISSING (run python3 -B ux/precons.py --decks-only)'}", flush=True)
+    xmage_ok = (engine.LIB / "mage-1.4.63.jar").is_file()
+    bridge_ok = (engine.BUILD / "ids.jar").is_file()
+    if not xmage_ok or not bridge_ok:
+        missing = []
+        if not xmage_ok:
+            missing.append(f"XMage jars ({engine.LIB / 'mage-1.4.63.jar'})")
+        if not bridge_ok:
+            missing.append(f"bridge ({engine.BUILD / 'ids.jar'})")
+        print(f"WARNING: Missing {' and '.join(missing)}. Rules-enforced games will fail until installed; Free Play remains available.", flush=True)
     print(f"Server decks dir:  {folder / 'decks'}", flush=True)
     if not args.tls and is_loopback:
         print(f"Tailscale Funnel:  tailscale funnel --bg {httpd.server_port}", flush=True)

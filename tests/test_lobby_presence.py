@@ -22,6 +22,7 @@ class LobbyPresenceTest(unittest.TestCase):
         server.engine_factory = None
         server.active_providers.clear()
         server.pending_starts.clear()
+        server.failed_starts.clear()
         self.invite_secret = (self.folder / "register").read_text().strip()
         self.db = sqlite3.connect(server.database)
         self.tokens = {}
@@ -39,6 +40,7 @@ class LobbyPresenceTest(unittest.TestCase):
         server.engine_factory = None
         server.active_providers.clear()
         server.pending_starts.clear()
+        server.failed_starts.clear()
         self.tmp.cleanup()
 
     def call(self, req):

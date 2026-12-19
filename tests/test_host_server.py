@@ -23,6 +23,9 @@ class HostServerTest(unittest.TestCase):
         server.auth_attempts.clear()
         server.presence.clear()
         server.engine_factory = None
+        server.failed_starts.clear()
+        server.pending_starts.clear()
+        server.active_providers.clear()
         self.reg_code = (self.folder / "register").read_text().strip()
         self.httpd = server.Server(("127.0.0.1", 0), server.API)
         self.httpd.context = None
@@ -36,6 +39,10 @@ class HostServerTest(unittest.TestCase):
         self.httpd.server_close()
         server.auth_attempts.clear()
         server.presence.clear()
+        server.engine_factory = None
+        server.failed_starts.clear()
+        server.pending_starts.clear()
+        server.active_providers.clear()
         self.tmp.cleanup()
 
     def post(self, payload, xff=None):
@@ -134,6 +141,110 @@ class HostServerTest(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 404, bad)
         finally:
             self.httpd.static_root = None
+
+    def test_failed_engine_start_does_not_crash_or_spam_retries(self):
+        attempts = []
+
+        def broken_factory(room, cap, humans, mode):
+            attempts.append(room)
+            raise RuntimeError("XMage or bridge missing.")
+
+        server.engine_factory = broken_factory
+        reg = self.post(dict(
+            v=2, op="register", name="EngineUser", password="longpassword1", invite=self.reg_code
+        ))
+        tok = reg["token"]
+        created = self.post(dict(
+            v=2, op="create", token=tok, capacity=2,
+            requirePresence=True, expectedHumans=1, menuMode="starter",
+        ))
+        room = created["room"]
+        self.assertEqual(created.get("engineError"), "XMage or bridge missing.")
+        self.assertEqual(attempts, [room])
+
+        # Repeated view polls must return engineError cleanly without retrying the factory.
+        for _ in range(5):
+            view = self.post(dict(v=2, op="view", token=tok, room=room))
+            self.assertEqual(view.get("engineError"), "XMage or bridge missing.")
+        self.assertEqual(attempts, [room])
+
+        # Deleting the room clears the cached failure.
+        deleted = self.post(dict(v=2, op="delete_room", token=tok, room=room))
+        self.assertTrue(deleted.get("ok"))
+        self.assertNotIn(room, server.failed_starts)
+
+        # Rooms already marked Provider stopped or Replay mismatch must not restart on view.
+        c2 = self.post(dict(
+            v=2, op="create", token=tok, capacity=2,
+            requirePresence=True, expectedHumans=1, menuMode="manual",
+        ))
+        r2 = c2["room"]
+        with sqlite3.connect(server.database) as db:
+            row = db.execute("SELECT state FROM rooms WHERE room=?", (r2,)).fetchone()
+            st = json.loads(row[0])
+            st["menuMode"] = "starter"
+            st["engine"] = dict(status="Provider stopped", humans=1, format="commander",
+                                quick=False, seats=2, views=[], journal=[], hashes=[], decision={})
+            db.execute("UPDATE rooms SET state=? WHERE room=?", (json.dumps(st), r2))
+        self.post(dict(v=2, op="view", token=tok, room=r2))
+        self.assertEqual(attempts, [room])
+
+    def test_bootstrap_dependencies_and_cache_install(self):
+        import hashlib
+        import importlib.machinery
+        import importlib.util
+        import io
+        import zipfile
+        from unittest import mock
+        import engine  # noqa: E402
+        import host_server  # noqa: E402
+
+        # Load provider/cache (no .py suffix) and verify SHA-256 + extraction to custom dest.
+        loader = importlib.machinery.SourceFileLoader("provider_cache", str(ROOT / "provider/cache"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        pcache = importlib.util.module_from_spec(spec)
+        loader.exec_module(pcache)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("xmage/mage-server/lib/mage-1.4.63.jar", b"jar-bytes")
+            zf.writestr("xmage/mage-server/plugins/plugin.jar", b"plug-bytes")
+        good_sha = hashlib.sha256(buf.getvalue()).hexdigest()
+        dest = self.folder / "xmage-dest"
+        with self.assertRaises(SystemExit):
+            pcache.install_file(buf, cache_dir=dest, expected_sha256="0" * 64)
+        self.assertFalse(dest.exists())
+        pcache.install_file(buf, cache_dir=dest, expected_sha256=good_sha)
+        self.assertTrue((dest / "mage-1.4.63.jar").is_file())
+        self.assertTrue((dest / "plugin.jar").is_file())
+
+        # host_server.bootstrap_dependencies runs cache download + precons only when missing.
+        missing_lib = self.folder / "missing-xmage"
+        missing_starter = self.folder / "missing-decks.txt"
+        calls = []
+
+        def fake_run(cmd, check=False):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(engine, "LIB", missing_lib), \
+                mock.patch.object(host_server, "DEFAULT_STARTER", missing_starter), \
+                mock.patch.object(host_server.shutil, "which", return_value="/usr/bin/java"), \
+                mock.patch.object(host_server.subprocess, "run", side_effect=fake_run):
+            host_server.bootstrap_dependencies(missing_starter, no_bootstrap=True)
+            self.assertEqual(calls, [])
+            host_server.bootstrap_dependencies(missing_starter, no_bootstrap=False)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("--download", calls[0])
+            self.assertIn(str(missing_lib), calls[0])
+            self.assertIn("--decks-only", calls[1])
+
+            calls.clear()
+            missing_lib.mkdir(parents=True, exist_ok=True)
+            (missing_lib / "mage-1.4.63.jar").write_bytes(b"ok")
+            missing_starter.write_text("Forest\n")
+            host_server.bootstrap_dependencies(missing_starter, no_bootstrap=False)
+            self.assertEqual(calls, [])
 
     def test_refuses_non_loopback_plain_http(self):
         res = subprocess.run(

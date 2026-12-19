@@ -72,18 +72,22 @@ STATIC_TYPES = {
 provider_lock = threading.Lock()
 pending_starts = []
 pending_stops = []
+failed_starts = {}  # room -> error message from failed engine startup
+TERMINAL_ENGINE_STATES = ('Finished', 'Provider stopped', 'Replay mismatch')
 
 
 def queue_engine_start(room, cap, humans, mode):
     with provider_lock:
-        if room in active_providers:
+        if room in active_providers or room in failed_starts:
             return
-        pending_starts.append((room, cap, humans, mode))
+        if not any(item[0] == room for item in pending_starts):
+            pending_starts.append((room, cap, humans, mode))
 
 
 def queue_engine_stop(room):
     with provider_lock:
         pending_starts[:] = [item for item in pending_starts if item[0] != room]
+        failed_starts.pop(room, None)
         prov = active_providers.pop(room, None)
         if prov is not None:
             pending_stops.append(prov)
@@ -101,12 +105,25 @@ def flush_engine_starts():
         except Exception:
             pass
     if engine_factory is None:
-        return
+        return {}
+    errors = {}
     for room, cap, humans, mode in todo:
         with provider_lock:
-            if room in active_providers:
+            if room in active_providers or room in failed_starts:
                 continue
-        engine_factory(room, cap, humans, mode)
+        try:
+            engine_factory(room, cap, humans, mode)
+        except Exception as exc:
+            err = str(exc) or type(exc).__name__
+            with provider_lock:
+                failed_starts[room] = err
+            errors[room] = err
+            print(f'Cannot start engine for room {room}: {err}', flush=True)
+    return errors
+
+
+def _can_restart_engine(state):
+    return state['engine'].get('status') not in TERMINAL_ENGINE_STATES
 
 
 def touch_presence(room, name):
@@ -291,6 +308,10 @@ def project(state, name):
     me = next((i for i, p in enumerate(seats) if p['name'] == name), None)
     check(me is not None, 'Room unavailable')
     view = {k: state[k] for k in ('room', 'rev', 'capacity', 'paused', 'versions')}
+    with provider_lock:
+        engine_err = failed_starts.get(state['room'])
+    if engine_err:
+        view['engineError'] = engine_err
     if 'engine' in state:
         e=state['engine']
         result=dict(view,me=me,engine=e['status'],format=e['format'],quick=e['quick'],humans=e['humans'])
@@ -648,7 +669,8 @@ def dispatch(db, q):
                 if sync_presence_pause(s):
                     s['rev'] += 1
                     db.execute('UPDATE rooms SET state=? WHERE room=?', (json.dumps(s), room))
-                if 'engine' in s and not s.get('inLobby') and engine_factory is not None and room not in active_providers:
+                if ('engine' in s and not s.get('inLobby') and engine_factory is not None
+                        and room not in active_providers and _can_restart_engine(s)):
                     queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
             return project(s, name)
         if s.get('locked'):
@@ -685,7 +707,7 @@ def dispatch(db, q):
         s['paused'] = False
         s['autoPaused'] = False
         if (s.get('menuMode') in ('starter', 'training') and engine_factory is not None
-                and ('engine' not in s or (room not in active_providers and s['engine'].get('status') != 'Finished'))):
+                and ('engine' not in s or (room not in active_providers and _can_restart_engine(s)))):
             queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
     elif op == 'delete_room':
         fields(q, 'v op token room')
@@ -759,7 +781,7 @@ def dispatch(db, q):
                     and engine_factory is not None):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
             elif (not s.get('inLobby') and 'engine' in s and engine_factory is not None and room not in active_providers
-                    and s['engine'].get('status') != 'Finished'):
+                    and _can_restart_engine(s)):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s.get('menuMode', 'starter'))
         return project(s, name)
     s['rev'] += 1
@@ -841,7 +863,9 @@ class API(BaseHTTPRequestHandler):
                 check_auth_rate(self.client_ip())
             with closing(sqlite3.connect(database)) as db, db:
                 result = dispatch(db, payload)
-            flush_engine_starts()
+            start_errors = flush_engine_starts()
+            if isinstance(result, dict) and result.get('room') in start_errors:
+                result['engineError'] = start_errors[result['room']]
         except Reject as exc:
             result = dict(error=str(exc))
         except (ValueError, KeyError, RecursionError):

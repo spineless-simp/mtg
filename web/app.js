@@ -533,12 +533,17 @@ function applyView(v) {
   state.view = v;
   if (v.invite) state.roomInvite = v.invite;
 
+  if (v.engineError) {
+    stopPolling();
+    setMenuMsg(v.engineError, true);
+  }
   const isLobby = Boolean(state.roomId && (v.inLobby || v.waitingForJoin || (v.paused && v.missingPlayers?.length)));
   if (isLobby) {
     $("table").hidden = true;
     $("floating-settings-btn").hidden = false;
     closeRespond();
     renderLobbyOverlay(v);
+    if (v.engineError) $("lobby-error").textContent = v.engineError;
     return;
   }
   $("lobby-overlay").hidden = true;
@@ -548,7 +553,9 @@ function applyView(v) {
     $("table").hidden = true;
     $("floating-settings-btn").hidden = false;
     $("menu-overlay").hidden = false;
-    setMenuMsg(v.engine ? `${v.engine}...` : "Starting game...", false);
+    if (!v.engineError) {
+      setMenuMsg(v.engine ? `${v.engine}...` : "Starting game...", false);
+    }
     return;
   }
 
