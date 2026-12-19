@@ -123,12 +123,15 @@
             </div>
           </div>
           <div class="choice-group" id="humans-group">
-            <span class="choice-label">Players</span>
+            <span class="choice-label">Humans</span>
             <div class="seg-row" data-group="humans">
-              <button type="button" class="seg-btn active" data-val="1">Solo + Bots</button>
-              <button type="button" class="seg-btn" data-val="all">All Humans</button>
+              <button type="button" class="seg-btn active" data-val="1">1</button>
+              <button type="button" class="seg-btn" data-val="2">2</button>
+              <button type="button" class="seg-btn" data-val="3">3</button>
+              <button type="button" class="seg-btn" data-val="4">4</button>
             </div>
           </div>
+          <p id="composition-note" class="muted-note">1 human + 3 bots</p>
           <p id="server-decks-note" class="muted-note"></p>
           <div class="btn-row">
             <button id="create-game-btn" type="button" class="primary-btn wide">Create &amp; Enter Table</button>
@@ -180,6 +183,7 @@
       <p id="lobby-error" class="menu-msg error"></p>
       <div class="btn-row">
         <button id="lobby-start-btn" type="button" class="primary-btn">Waiting...</button>
+        <button id="lobby-delete-btn" type="button" class="danger-btn" hidden>Delete Game</button>
         <button id="lobby-leave-btn" type="button" class="secondary-btn">Main Menu</button>
       </div>
     </div>

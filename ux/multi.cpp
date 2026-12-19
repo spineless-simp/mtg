@@ -157,7 +157,7 @@ struct Room {
   int menuTab = -1;      // -1 home picker, 0 create, 1 join, 2 resume, 3 online server
   int menuSeats = 4;     // 2..4
   int menuModeIdx = 0;   // 0 starter, 1 training, 2 manual
-  bool menuAllHumans = false;
+  int menuHumans = 1;    // 1..menuSeats (mixed humans + bots)
   static constexpr const char *kDefaultServerUrl =
       "https://warehouse.tail143142.ts.net/";
   static string defaultServerUrl() {
@@ -178,8 +178,8 @@ struct Room {
   };
   vector<ServerDeck> serverDecks;
   struct LobbyRoom {
-    string room, invite, mode, status;
-    int capacity = 0, turn = 0;
+    string room, invite, mode, status, host;
+    int capacity = 0, turn = 0, expectedHumans = 0;
     bool paused = false, waitingForJoin = false;
     vector<string> names, missing;
   };
@@ -616,6 +616,8 @@ struct Room {
       lr.status = r["status"].asString();
       lr.capacity = r["capacity"].asInt();
       lr.turn = r["turn"].asInt();
+      lr.expectedHumans = r["expectedHumans"].asInt();
+      lr.host = r["host"].asString();
       lr.paused = r["paused"].asBool();
       lr.waitingForJoin = r["waitingForJoin"].asBool();
       for (const auto &nm : r["names"]) lr.names.push_back(nm.asString());
@@ -626,7 +628,7 @@ struct Room {
   void createFromMenu() {
     static const char *kModes[] = {"starter", "training", "manual"};
     const string mode = kModes[clamp(menuModeIdx, 0, 2)];
-    const int humans = (menuModeIdx == 2 || menuAllHumans) ? menuSeats : 1;
+    const int humans = menuModeIdx == 2 ? menuSeats : clamp(menuHumans, 1, menuSeats);
     J req;
     req["op"] = "create";
     req["capacity"] = menuSeats;
@@ -1877,8 +1879,15 @@ struct Room {
       menuChoiceRow(box.y + 292, "Table Size", {"2 Seats", "3 Seats", "4 Seats"},
                     menuSeats - 2, 2);
       if (menuModeIdx != 2) {
-        menuChoiceRow(box.y + 360, "Players", {"Solo + Bots", "All Humans"},
-                      menuAllHumans ? 1 : 0, 3);
+        vector<string> hOpts;
+        for (int h = 1; h <= menuSeats; ++h) hOpts.push_back(to_string(h));
+        int curH = clamp(menuHumans, 1, menuSeats);
+        menuChoiceRow(box.y + 360, "Humans", hOpts, curH - 1, 3);
+        int bots = menuSeats - curH;
+        string comp = to_string(curH) + (curH == 1 ? " human" : " humans") +
+                      (bots > 0 ? " + " + to_string(bots) + (bots == 1 ? " bot" : " bots")
+                                : " (no bots)");
+        title(comp, box.cx(), box.y + 388, 12.5f, 360, amber, false);
       } else {
         title("Free Play uses all human seats with invite-only rejoin.",
               box.cx(), box.y + 360, 14, 520, 0xc8b89b, false);
@@ -1888,7 +1897,7 @@ struct Room {
         for (size_t i = 0; i < min(size_t(4), serverDecks.size()); ++i)
           dlist += (i ? ", " : "") + serverDecks[i].name;
         if (serverDecks.size() > 4) dlist += "...";
-        title(dlist, box.cx(), box.y + 404, 12.5f, box.w - 96, 0xb8a88d, false);
+        title(dlist, box.cx(), box.y + 412, 12.5f, box.w - 96, 0xb8a88d, false);
       }
       Rect go{box.cx() - 120, box.y + 440, 240, 44};
       menuButtons.push_back({go, 4, 0, ""});
@@ -1937,7 +1946,9 @@ struct Room {
         int shownCount = min(5, int(lobbyRooms.size()));
         for (int i = 0; i < shownCount; ++i) {
           const auto &lr = lobbyRooms[i];
-          Rect row{box.x + 44, box.y + 220 + i * 62.f, box.w - 88, 52};
+          bool canDel = !net.userName.empty() && lr.host == net.userName;
+          Rect row{box.x + 44, box.y + 220 + i * 62.f,
+                   box.w - (canDel ? 132.f : 88.f), 52};
           menuButtons.push_back({row, 7, i, lr.room});
           bool over = row.has(mx, my);
           line(row.cx(), row.cy(), row.w + 2, row.h + 2,
@@ -1947,16 +1958,30 @@ struct Room {
           string players;
           for (size_t k = 0; k < lr.names.size(); ++k)
             players += (k ? ", " : "") + lr.names[k];
-          string meta = lr.mode + " · " + to_string(lr.capacity) + " seats · " +
+          int bots = max(0, lr.capacity - (lr.expectedHumans > 0 ? lr.expectedHumans : lr.capacity));
+          string comp = bots > 0 ? (to_string(lr.expectedHumans) + "H+" + to_string(bots) + "B")
+                                 : (to_string(lr.capacity) + "H");
+          string meta = lr.mode + " · " + comp + " · " +
                         "Turn " + to_string(lr.turn) + " · " +
                         (lr.waitingForJoin ? "Waiting for join"
                          : lr.paused       ? "Paused"
                                            : lr.status);
-          title(meta, row.x + 240, row.y + 17, 14, 440, paper, false);
+          title(meta, row.x + 230, row.y + 17, 14, 420, paper, false);
           title("Players: " + players + "   ·   Code: " + lr.invite,
-                row.x + 240, row.y + 37, 12, 440, 0xc2b39a, false);
-          title(lr.paused ? "Rejoin" : "Resume", row.x + row.w - 64, row.cy(),
-                14, 96, over ? 0xffffff : amber, false);
+                row.x + 230, row.y + 37, 12, 420, 0xc2b39a, false);
+          title(lr.paused ? "Rejoin" : "Resume", row.x + row.w - 54, row.cy(),
+                14, 84, over ? 0xffffff : amber, false);
+          if (canDel) {
+            Rect del{row.x + row.w + 8.f, row.y + 10.f, 36.f, 32.f};
+            menuButtons.push_back({del, 21, i, lr.room});
+            bool overD = del.has(mx, my);
+            line(del.cx(), del.cy(), del.w + 1, del.h + 1, 0xc27c69,
+                 overD ? .95f : .5f);
+            line(del.cx(), del.cy(), del.w, del.h,
+                 overD ? 0x3d201a : 0x1d1412, .96f);
+            title("×", del.cx(), del.cy(), 16, 24,
+                  overD ? 0xffffff : 0xffb3a1, false);
+          }
         }
       }
     } else {
@@ -2448,8 +2473,9 @@ struct Room {
             menuModeIdx = mb.value;
           } else if (mb.action == 2) {
             menuSeats = 2 + mb.value;
+            if (menuHumans > menuSeats) menuHumans = menuSeats;
           } else if (mb.action == 3) {
-            menuAllHumans = (mb.value == 1);
+            menuHumans = clamp(1 + mb.value, 1, menuSeats);
           } else if (mb.action == 4) {
             createFromMenu();
           } else if (mb.action == 5) {
@@ -2514,6 +2540,17 @@ struct Room {
           } else if (mb.action == 20) {
             addingConnection = false;
             menuError.clear();
+          } else if (mb.action == 21 && !mb.str.empty()) {
+            J req;
+            req["op"] = "delete_room";
+            req["room"] = mb.str;
+            J res = net.rpc(std::move(req));
+            if (res.isMember("error"))
+              menuError = res["error"].asString();
+            else {
+              menuStatus = "Game deleted";
+              refreshLobby();
+            }
           }
           return;
         }

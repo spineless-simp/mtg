@@ -71,6 +71,7 @@ STATIC_TYPES = {
 }
 provider_lock = threading.Lock()
 pending_starts = []
+pending_stops = []
 
 
 def queue_engine_start(room, cap, humans, mode):
@@ -80,12 +81,27 @@ def queue_engine_start(room, cap, humans, mode):
         pending_starts.append((room, cap, humans, mode))
 
 
-def flush_engine_starts():
-    if engine_factory is None:
-        return
+def queue_engine_stop(room):
     with provider_lock:
+        pending_starts[:] = [item for item in pending_starts if item[0] != room]
+        prov = active_providers.pop(room, None)
+        if prov is not None:
+            pending_stops.append(prov)
+
+
+def flush_engine_starts():
+    with provider_lock:
+        stops = list(pending_stops)
+        pending_stops.clear()
         todo = list(pending_starts)
         pending_starts.clear()
+    for prov in stops:
+        try:
+            prov.close()
+        except Exception:
+            pass
+    if engine_factory is None:
+        return
     for room, cap, humans, mode in todo:
         with provider_lock:
             if room in active_providers:
@@ -544,7 +560,8 @@ def dispatch(db, q):
                          mode=s.get('menuMode', 'engine' if 'engine' in s else 'manual'),
                          missing=s.get('missingPlayers', []),
                          waitingForJoin=bool(s.get('waitingForJoin')),
-                         expectedHumans=s.get('expectedHumans', s['capacity']))
+                         expectedHumans=s.get('expectedHumans', s['capacity']),
+                         host=s['seats'][0]['name'] if s.get('seats') else '')
             if 'engine' in s:
                 entry['status'] = s['engine'].get('status', 'Starting')
                 entry['turn'] = s['engine']['views'][0].get('turn', 0) if s['engine'].get('views') else 0
@@ -612,7 +629,7 @@ def dispatch(db, q):
     check(row, 'Room unavailable')
     s = json.loads(row[0])
     if 'engine' in s:
-        allowed_ops = ('view', 'action', 'join', 'leave', 'start_lobby') if s.get('requirePresence') else ('view', 'action')
+        allowed_ops = ('view', 'action', 'join', 'leave', 'start_lobby', 'delete_room') if s.get('requirePresence') else ('view', 'action', 'delete_room')
         check(op in allowed_ops, 'Provider seats locked')
         check(s['versions']['protocol']==VERSION['protocol'],'Table version mismatch')
     else:
@@ -670,6 +687,17 @@ def dispatch(db, q):
         if (s.get('menuMode') in ('starter', 'training') and engine_factory is not None
                 and ('engine' not in s or (room not in active_providers and s['engine'].get('status') != 'Finished'))):
             queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
+    elif op == 'delete_room':
+        fields(q, 'v op token room')
+        check(s.get('seats') and name == s['seats'][0]['name'],
+              'Only the creator can delete this game')
+        with presence_lock:
+            presence.pop(room, None)
+        queue_engine_stop(room)
+        db.execute('DELETE FROM receipts WHERE room=?', (room,))
+        db.execute('DELETE FROM members WHERE room=?', (room,))
+        db.execute('DELETE FROM rooms WHERE room=?', (room,))
+        return dict(ok=True, deleted=room)
     elif op == 'leave':
         fields(q, 'v op token room')
         drop_presence(room, name)

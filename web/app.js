@@ -62,7 +62,7 @@ const state = {
   lastSeq: -1,
   menuMode: "starter",
   menuSeats: 4,
-  menuHumans: "1",
+  menuHumans: 1,
   pollTimer: null,
   pollInFlight: false,
   // D20 roll
@@ -1066,6 +1066,7 @@ function renderLobbyOverlay(v) {
     : allPresent
       ? (isResume ? "Resume Game" : "Start Game")
       : "Waiting...";
+  $("lobby-delete-btn").hidden = !isHost;
 }
 
 // ---------- Animated D20 turn-order roll ----------
@@ -1284,18 +1285,36 @@ async function refreshLobby() {
     return;
   }
   rooms.forEach((r) => {
+    const wrap = document.createElement("div");
+    wrap.className = "resume-row";
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "resume-item" + (r.paused ? " paused" : "");
     const status = r.waitingForJoin ? "Waiting for join" : (r.paused ? "Paused" : r.status);
+    const bots = Math.max(0, (r.capacity || 0) - (r.expectedHumans || r.capacity || 0));
+    const comp = bots > 0 ? `${r.expectedHumans}H+${bots}B` : `${r.capacity}H`;
     btn.innerHTML = `
       <div>
-        <strong>${esc(r.mode)} · ${r.capacity} seats · Turn ${r.turn} · ${esc(status)}</strong>
+        <strong>${esc(r.mode)} · ${comp} · Turn ${r.turn} · ${esc(status)}</strong>
         <small>Players: ${esc((r.names || []).join(", "))} · Code: ${esc(r.invite || "")}</small>
       </div>
       <span class="bar-btn">${r.paused ? "Rejoin" : "Resume"}</span>`;
     btn.addEventListener("click", () => enterRoom(r.room, r.invite));
-    list.appendChild(btn);
+    wrap.appendChild(btn);
+    if (r.host && r.host === state.user) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "resume-del-btn";
+      del.textContent = "Delete";
+      del.addEventListener("click", async () => {
+        if (!confirm(`Delete this ${r.mode} game permanently?`)) return;
+        const dr = await rpc({ op: "delete_room", room: r.room });
+        if (dr.error) setMenuMsg(dr.error, true);
+        else { setMenuMsg("Game deleted."); refreshLobby(); }
+      });
+      wrap.appendChild(del);
+    }
+    list.appendChild(wrap);
   });
 }
 
@@ -1397,11 +1416,33 @@ function wireEvents() {
     });
   });
 
+  const syncComposition = () => {
+    if (state.menuHumans > state.menuSeats) state.menuHumans = state.menuSeats;
+    const hRow = document.querySelector('[data-group="humans"]');
+    if (hRow) {
+      hRow.querySelectorAll(".seg-btn").forEach((b) => {
+        const val = Number(b.dataset.val);
+        b.disabled = val > state.menuSeats;
+        b.classList.toggle("active", val === state.menuHumans);
+      });
+    }
+    const note = $("composition-note");
+    if (!note) return;
+    if (state.menuMode === "manual") {
+      note.textContent = `Free Play uses ${state.menuSeats} human seats (invite-only rejoin)`;
+    } else {
+      const bots = state.menuSeats - state.menuHumans;
+      const hLbl = `${state.menuHumans} human${state.menuHumans === 1 ? "" : "s"}`;
+      note.textContent = bots > 0 ? `${hLbl} + ${bots} bot${bots === 1 ? "" : "s"}` : `${hLbl} (no bots)`;
+    }
+  };
+  syncComposition();
+
   // Create form segments
   document.querySelectorAll("[data-group]").forEach((row) => {
     row.addEventListener("click", (e) => {
       const btn = e.target.closest(".seg-btn");
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       row.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
       if (row.dataset.group === "mode") {
         state.menuMode = btn.dataset.val;
@@ -1409,14 +1450,15 @@ function wireEvents() {
       } else if (row.dataset.group === "seats") {
         state.menuSeats = Number(btn.dataset.val);
       } else if (row.dataset.group === "humans") {
-        state.menuHumans = btn.dataset.val;
+        state.menuHumans = Number(btn.dataset.val);
       }
+      syncComposition();
     });
   });
 
   $("create-game-btn").addEventListener("click", async () => {
     unlockAudio();
-    const humans = (state.menuMode === "manual" || state.menuHumans === "all") ? state.menuSeats : 1;
+    const humans = state.menuMode === "manual" ? state.menuSeats : Math.min(state.menuSeats, Math.max(1, state.menuHumans));
     setMenuMsg("Creating game...");
     const res = await rpc({
       op: "create",
@@ -1455,6 +1497,14 @@ function wireEvents() {
     $("lobby-error").textContent = "";
     const res = await rpc({ op: "start_lobby", room: state.roomId });
     if (res.error) $("lobby-error").textContent = res.error;
+  });
+  $("lobby-delete-btn").addEventListener("click", async () => {
+    if (!state.roomId || !confirm("Delete this game permanently for all players?")) return;
+    const res = await rpc({ op: "delete_room", room: state.roomId });
+    if (res.error) { $("lobby-error").textContent = res.error; return; }
+    stopPolling();
+    showMenu();
+    setMenuMsg("Game deleted.");
   });
   $("lobby-leave-btn").addEventListener("click", leaveRoomToMenu);
 

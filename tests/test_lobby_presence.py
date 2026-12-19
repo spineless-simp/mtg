@@ -237,6 +237,49 @@ class LobbyPresenceTest(unittest.TestCase):
         self.assertFalse(resumed["inLobby"])
         self.assertFalse(resumed["paused"])
 
+    def test_delete_room_creator_only_and_mixed_humans_bots(self):
+        started = []
+        server.engine_factory = lambda room, cap, humans, mode: started.append((room, cap, humans, mode))
+        # 4-seat game with 2 humans + 2 bots
+        created = self.call(dict(
+            v=2, op="create", token=self.tokens["Maple"],
+            capacity=4, requirePresence=True, expectedHumans=2,
+            menuMode="starter", useLobby=True,
+        ))
+        room = created["room"]
+        invite = created["invite"]
+        self.assertEqual(created["expectedHumans"], 2)
+        self.assertTrue(created["inLobby"])
+
+        self.call(dict(v=2, op="join", token=self.tokens["Cedar"], invite=invite))
+        self.call(dict(v=2, op="start_lobby", token=self.tokens["Maple"], room=room))
+        server.flush_engine_starts()
+        self.assertEqual(started, [(room, 4, 2, "starter")])
+
+        # Lobby exposes host == Maple.
+        lob = self.call(dict(v=2, op="lobby", token=self.tokens["Cedar"]))
+        self.assertEqual(lob["rooms"][0]["host"], "Maple")
+
+        # Non-creator Cedar cannot delete the game.
+        with self.assertRaises(server.Reject) as ctx:
+            self.call(dict(v=2, op="delete_room", token=self.tokens["Cedar"], room=room))
+        self.assertIn("Only the creator", str(ctx.exception))
+
+        # Mock active provider to verify it gets closed on deletion.
+        closed = []
+        class FakeProv:
+            def close(self):
+                closed.append(True)
+        server.active_providers[room] = FakeProv()
+
+        deleted = self.call(dict(v=2, op="delete_room", token=self.tokens["Maple"], room=room))
+        self.assertTrue(deleted["ok"])
+        server.flush_engine_starts()
+        self.assertEqual(closed, [True])
+        self.assertNotIn(room, server.active_providers)
+        self.assertEqual(self.call(dict(v=2, op="lobby", token=self.tokens["Maple"]))["rooms"], [])
+        self.assertEqual(self.call(dict(v=2, op="lobby", token=self.tokens["Cedar"]))["rooms"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
