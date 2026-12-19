@@ -98,6 +98,7 @@ const state = {
   prevRects: new Map(),
   prevHandCounts: new Map(),
   knownCommanders: new Map(),
+  lastDrop: null,
   // Dragging
   drag: null,
   // Art & Audio
@@ -541,7 +542,7 @@ function renderHistory() {
   list.scrollTop = list.scrollHeight;
 }
 
-// ---------- Cross-zone flight animation ----------
+// ---------- Cross-zone flight & tap animations ----------
 function captureRects() {
   const map = new Map();
   document.querySelectorAll("[data-card-key]").forEach((el) => {
@@ -549,6 +550,34 @@ function captureRects() {
     if (r.width > 0 && r.height > 0) map.set(el.dataset.cardKey, r);
   });
   return map;
+}
+
+function captureTapped() {
+  const map = new Map();
+  document.querySelectorAll(".board-mat .card[data-card-key]").forEach((el) => {
+    map.set(el.dataset.cardKey, el.classList.contains("tapped"));
+  });
+  return map;
+}
+
+function animateTapChanges(prevTapped) {
+  if (state.settings.motion === "instant" || !prevTapped.size) return;
+  const speed = Math.max(0.5, Number(state.settings.animSpeed) || 1);
+  const dur = (state.settings.motion === "reduced" ? 130 : 260) / speed;
+  document.querySelectorAll(".board-mat .card[data-card-key]").forEach((el) => {
+    const key = el.dataset.cardKey;
+    if (!prevTapped.has(key)) return;
+    const was = prevTapped.get(key);
+    const now = el.classList.contains("tapped");
+    if (was === now) return;
+    const fromT = was ? "rotate(90deg) scale(0.92)" : "rotate(0deg) scale(1)";
+    const toT = now ? "rotate(90deg) scale(0.92)" : "rotate(0deg) scale(1)";
+    el.animate([
+      { transform: fromT },
+      { transform: toT },
+    ], { duration: dur, easing: "cubic-bezier(0.22, 1.32, 0.45, 1)" });
+    playCue("tap");
+  });
 }
 
 function launchFlights(before, after, prevHands, v) {
@@ -564,16 +593,19 @@ function launchFlights(before, after, prevHands, v) {
     const id = k.slice(k.lastIndexOf("/") + 1);
     if (id && !byIdBefore.has(id)) byIdBefore.set(id, { key: k, rect: r });
   }
+  const freshDrop = state.lastDrop && (Date.now() - state.lastDrop.at < 4000) ? state.lastDrop : null;
   for (const [k, to] of after.entries()) {
     if (spawned >= 10) break;
     const prev = before.get(k);
     if (prev) continue;
     const id = k.slice(k.lastIndexOf("/") + 1);
     const hit = byIdBefore.get(id);
-    if (!hit) continue;
-    const from = hit.rect;
-    if (Math.hypot(to.left - from.left, to.top - from.top) < 28) continue;
-    spawnFlight(layer, from, to, k, dur, false);
+    if (!hit && !(freshDrop && freshDrop.id === id)) continue;
+    const fromDrop = Boolean(freshDrop && freshDrop.id === id);
+    const from = fromDrop ? freshDrop.rect : hit.rect;
+    if (fromDrop) state.lastDrop = null;
+    if (!fromDrop && Math.hypot(to.left - from.left, to.top - from.top) < 28) continue;
+    spawnFlight(layer, from, to, k, fromDrop ? Math.max(120, dur * 0.72) : dur, false, fromDrop);
     spawned++;
   }
 
@@ -597,7 +629,7 @@ function launchFlights(before, after, prevHands, v) {
   }
 }
 
-function spawnFlight(layer, from, to, key, dur, hidden) {
+function spawnFlight(layer, from, to, key, dur, hidden, isDrop = false) {
   const ghost = document.createElement("div");
   ghost.className = "flight-card";
   const w = Math.max(46, Math.min(92, to.width));
@@ -619,11 +651,20 @@ function spawnFlight(layer, from, to, key, dur, hidden) {
   layer.appendChild(ghost);
   const dx = (to.left + to.width * 0.5) - (from.left + from.width * 0.5);
   const dy = (to.top + to.height * 0.5) - (from.top + from.height * 0.5);
-  const anim = ghost.animate([
-    { transform: "translate(0px, 0px) scale(0.95)", opacity: 0.96 },
-    { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 26}px) scale(1.08)`, opacity: 1, offset: 0.5 },
-    { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 0.92 },
-  ], { duration: dur, easing: "cubic-bezier(0.22, 0.85, 0.35, 1)" });
+  const frames = isDrop
+    ? [
+        { transform: "translate(0px, 0px) scale(1.08)", opacity: 0.98 },
+        { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 0.94 },
+      ]
+    : [
+        { transform: "translate(0px, 0px) scale(0.95)", opacity: 0.96 },
+        { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 26}px) scale(1.08)`, opacity: 1, offset: 0.5 },
+        { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 0.92 },
+      ];
+  const anim = ghost.animate(frames, {
+    duration: dur,
+    easing: isDrop ? "cubic-bezier(0.2, 0.9, 0.3, 1)" : "cubic-bezier(0.22, 0.85, 0.35, 1)",
+  });
   anim.onfinish = () => ghost.remove();
   anim.oncancel = () => ghost.remove();
 }
@@ -775,6 +816,7 @@ function applyView(v) {
     state.lastRenderKey = rkey;
     if (v.engine && v.history) mergeHistory(v.history);
     const prevRects = captureRects();
+    const prevTapped = captureTapped();
     const prevHands = new Map(state.prevHandCounts);
     state.prevHandCounts.clear();
     seats.forEach((s, i) => state.prevHandCounts.set(i, typeof s.hand === "number" ? s.hand : 0));
@@ -782,6 +824,7 @@ function applyView(v) {
     renderTable(v);
     const nextRects = captureRects();
     launchFlights(prevRects, nextRects, prevHands, v);
+    animateTapChanges(prevTapped);
     state.prevRects = nextRects;
   } else if (wasAbility !== state.abilityOpen || wasRespond !== state.respondOpen) {
     renderActionPanel(v);
@@ -1397,9 +1440,19 @@ function wireHandCard(el, obj, legalIdx) {
       if (ue.pointerId !== pid) return;
       const boardRect = $("local-board")?.getBoundingClientRect();
       const droppedOnBoard = Boolean(boardRect && ue.clientY <= boardRect.bottom);
+      const dropRect = drag ? drag.ghost.getBoundingClientRect() : null;
       cleanup();
       if (legalIdx >= 0) {
-        if (!moved || droppedOnBoard) answerPrompt(legalIdx);
+        if (!moved || droppedOnBoard) {
+          if (moved && dropRect && obj?.id != null) {
+            state.lastDrop = {
+              id: String(obj.id),
+              rect: { left: dropRect.left, top: dropRect.top, width: dropRect.width, height: dropRect.height },
+              at: Date.now(),
+            };
+          }
+          answerPrompt(legalIdx);
+        }
       } else if (!moved) {
         openInspect(obj, state.view.me, "hand");
       }
