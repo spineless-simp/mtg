@@ -743,6 +743,10 @@ function syncWaitTimer(v) {
 }
 
 function applyView(v) {
+  // Ignore responses after leaving the room or from a different room.
+  if (!state.roomId || (v.room && v.room !== state.roomId)) {
+    return;
+  }
   // Ignore stale out-of-order responses for the same room so the board never jumps backward.
   if (typeof v.rev === "number" && v.room && v.room === state.lastRoom && v.rev < state.lastRev) {
     return;
@@ -2137,6 +2141,11 @@ function showMenu() {
   closeRespond();
   closeAbilityModal();
   closeSearchModal();
+  $("dice-overlay").hidden = true;
+  $("inspect-overlay").hidden = true;
+  $("zone-overlay").hidden = true;
+  const dp = $("deck-preview-overlay");
+  if (dp) dp.hidden = true;
   const cp = $("center-prompt");
   if (cp) { cp.innerHTML = ""; cp.hidden = true; }
   $("lobby-overlay").hidden = true;
@@ -2315,11 +2324,12 @@ async function enterRoom(roomId, invite = "") {
 }
 
 async function pollNow() {
-  if (!state.roomId || state.pollInFlight) return;
+  const room = state.roomId;
+  if (!room || state.pollInFlight) return;
   state.pollInFlight = true;
   try {
-    const res = await rpc({ op: "view", room: state.roomId });
-    if (res && !res.error && res.seats) applyView(res);
+    const res = await rpc({ op: "view", room });
+    if (state.roomId === room && res && !res.error && res.seats) applyView(res);
   } catch {}
   state.pollInFlight = false;
 }
