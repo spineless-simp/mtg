@@ -1,5 +1,6 @@
 """Tests for ux/host_server.py (Tailscale Funnel mode), proxy auth rate limiting, and remote auth flow."""
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -228,12 +229,16 @@ class HostServerTest(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0)
 
         with mock.patch.object(engine, "LIB", missing_lib), \
+                mock.patch.object(engine, "find_java", return_value="/usr/bin/java27"), \
+                mock.patch.object(engine, "java_major_version", return_value=27), \
                 mock.patch.object(host_server, "DEFAULT_STARTER", missing_starter), \
-                mock.patch.object(host_server.shutil, "which", return_value="/usr/bin/java"), \
+                mock.patch.object(host_server, "bootstrap_java", return_value=True) as mock_bjava, \
                 mock.patch.object(host_server.subprocess, "run", side_effect=fake_run):
             host_server.bootstrap_dependencies(missing_starter, no_bootstrap=True)
             self.assertEqual(calls, [])
+            self.assertEqual(mock_bjava.call_count, 0)
             host_server.bootstrap_dependencies(missing_starter, no_bootstrap=False)
+            self.assertEqual(mock_bjava.call_count, 1)
             self.assertEqual(len(calls), 2)
             self.assertIn("--download", calls[0])
             self.assertIn(str(missing_lib), calls[0])
@@ -245,6 +250,74 @@ class HostServerTest(unittest.TestCase):
             missing_starter.write_text("Forest\n")
             host_server.bootstrap_dependencies(missing_starter, no_bootstrap=False)
             self.assertEqual(calls, [])
+
+    def test_java_discovery_and_jre_archive_install(self):
+        import hashlib
+        import io
+        import tarfile
+        from unittest import mock
+        import engine  # noqa: E402
+        import host_server  # noqa: E402
+
+        # Verify version parsing across modern and legacy formats.
+        for sample, expected in (
+            ('openjdk version "27.0.1.1" 2026-11-17', 27),
+            ('openjdk version "21.0.5" 2024-10-15', 21),
+            ('java version "1.8.0_401"', 8),
+        ):
+            with mock.patch.object(engine.subprocess, "run",
+                                   return_value=subprocess.CompletedProcess([], 0, "", sample)):
+                self.assertEqual(engine.java_major_version("/fake/java"), expected)
+
+        # Verify find_java prefers cached JRE 27 over missing or older system java.
+        fake_jre = self.folder / "java-27"
+        fake_java = fake_jre / "bin" / "java"
+        fake_java.parent.mkdir(parents=True)
+        fake_java.write_text("#!/bin/sh\n")
+        fake_java.chmod(0o755)
+        with mock.patch.object(engine, "JAVA_DIR", fake_jre), \
+                mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("JAVA_BIN", None)
+            with mock.patch.object(engine.shutil, "which", return_value=None):
+                self.assertEqual(engine.find_java(), str(fake_java))
+            with mock.patch.object(engine.shutil, "which", return_value="/usr/bin/old-java"), \
+                    mock.patch.object(engine, "java_major_version", return_value=21):
+                self.assertEqual(engine.find_java(), str(fake_java))
+            with mock.patch.object(engine.shutil, "which", return_value="/usr/bin/java27"), \
+                    mock.patch.object(engine, "java_major_version", return_value=27):
+                self.assertEqual(engine.find_java(), "/usr/bin/java27")
+
+        # Verify install_jre_archive validates SHA-256, strips top-level dir, and preserves safe symlinks.
+        tbuf = io.BytesIO()
+        with tarfile.open(fileobj=tbuf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("jdk-27.0.1.1+4-jre/bin/java")
+            data = b"#!/bin/sh\necho java\n"
+            ti.size = len(data)
+            ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(data))
+            sl = tarfile.TarInfo("jdk-27.0.1.1+4-jre/bin/javalink")
+            sl.type = tarfile.SYMTYPE
+            sl.linkname = "java"
+            tf.addfile(sl)
+        good_sha = hashlib.sha256(tbuf.getvalue()).hexdigest()
+        dest = self.folder / "installed-jre"
+        with self.assertRaises(RuntimeError):
+            host_server.install_jre_archive(tbuf, dest, "0" * 64)
+        self.assertFalse(dest.exists())
+        host_server.install_jre_archive(tbuf, dest, good_sha)
+        self.assertTrue((dest / "bin" / "java").is_file())
+        self.assertTrue((dest / "bin" / "java").stat().st_mode & 0o100)
+        self.assertTrue((dest / "bin" / "javalink").is_symlink())
+
+        # Reject path traversal inside archive.
+        badbuf = io.BytesIO()
+        with tarfile.open(fileobj=badbuf, mode="w:gz") as tf:
+            ti = tarfile.TarInfo("jdk-27/../../evil")
+            ti.size = 1
+            tf.addfile(ti, io.BytesIO(b"x"))
+        bad_sha = hashlib.sha256(badbuf.getvalue()).hexdigest()
+        with self.assertRaises(RuntimeError):
+            host_server.install_jre_archive(badbuf, self.folder / "bad-jre", bad_sha)
 
     def test_refuses_non_loopback_plain_http(self):
         res = subprocess.run(

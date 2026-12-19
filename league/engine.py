@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import threading
@@ -16,7 +18,43 @@ from contextlib import closing
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT/'build/P3.10'
 LIB = Path(os.getenv('XMAGE_LIB', Path.home()/'.cache/hearth/xmage-1.4.63V2')).resolve()
+JAVA_DIR = Path(os.getenv('HEARTH_JAVA_HOME', Path.home()/'.cache/hearth/java-27')).resolve()
+MIN_JAVA_MAJOR = 27
 VERSION = "xmage-1.4.63V2-hearth-2"
+
+
+def java_major_version(java_bin):
+    """Return the integer major Java version for `java_bin`, or None if unavailable."""
+    if not java_bin:
+        return None
+    try:
+        proc = subprocess.run([str(java_bin), '-version'], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = (proc.stderr or '') + '\n' + (proc.stdout or '')
+    match = re.search(r'version "(\d+)(?:\.(\d+))?', out)
+    if not match:
+        return None
+    major = int(match.group(1))
+    if major == 1 and match.group(2):
+        return int(match.group(2))
+    return major
+
+
+def find_java():
+    """Locate a Java runtime, preferring JAVA_BIN, system Java >= 27, or cached JRE 27."""
+    env_bin = os.getenv('JAVA_BIN')
+    if env_bin and Path(env_bin).is_file() and os.access(env_bin, os.X_OK):
+        return str(Path(env_bin))
+    cached = JAVA_DIR / 'bin' / 'java'
+    sys_java = shutil.which('java')
+    if sys_java:
+        ver = java_major_version(sys_java)
+        if ver is not None and ver >= MIN_JAVA_MAJOR:
+            return sys_java
+    if cached.is_file() and os.access(cached, os.X_OK):
+        return str(cached)
+    return sys_java
 SCENARIO_ANSWERS = (
     {'seat': 0, 'sequence': 1, 'index': 1},
     {'seat': 0, 'sequence': 2, 'index': 0},
@@ -149,6 +187,10 @@ class Provider:
         self.proc = None
         if not (LIB/'mage-1.4.63.jar').is_file() or not (BUILD/'ids.jar').is_file():
             raise RuntimeError('XMage or bridge missing. See provider/README.md. Free table remains available.')
+        java_bin = find_java()
+        if not java_bin:
+            raise RuntimeError('Java runtime missing (OpenJDK 27 required). Free table remains available.')
+        self.java_bin = java_bin
         if (scenario or rewind) and not _is_solo_commander_quick(humans, fmt, quick):
             raise RuntimeError('Scenario mode requires a solo Commander quick game.')
         with closing(sqlite3.connect(self.db)) as db, db:
@@ -203,7 +245,7 @@ class Provider:
                 e=read(db,self.room)['engine']
                 Path(work,'shuffle.seed').write_text(str(e['seed']))
                 Path(work,'identities.key').write_bytes(bytes.fromhex(e['key']))
-                args=['java','-Xmx900m','-javaagent:'+str(BUILD/'ids.jar'),'-cp',
+                args=[self.java_bin,'-Xmx900m','-javaagent:'+str(BUILD/'ids.jar'),'-cp',
                       str(BUILD/'java')+os.pathsep+str(LIB/'*'),'Bridge',str(e['humans']),
                       e['format'],'quick' if e['quick'] else 'full','replay']
                 if e.get('starter'):
