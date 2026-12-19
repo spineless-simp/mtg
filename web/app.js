@@ -621,7 +621,7 @@ function syncWaitTimer(v) {
       if (!q || !state.waitingSince) return;
       const secs = Math.max(0, Math.floor((Date.now() - state.waitingSince) / 1000));
       const base = q.dataset.waitName;
-      q.textContent = secs > 0 ? `Waiting for ${base}... (${secs}s)` : `Waiting for ${base}...`;
+      q.textContent = secs > 0 ? `${base} (${secs}s)` : `${base}...`;
     }, 1000);
   }
 }
@@ -1019,8 +1019,10 @@ function buildBoardMat(who, seat, pendingList, v) {
     wrap.className = "pending-stack";
     const lbl = document.createElement("div");
     lbl.className = "pending-label";
-    lbl.textContent = pendingList.some((p) => p.idx === 0) ? "Pending · Next" : "Pending";
+    lbl.textContent = pendingList.some((p) => p.idx === 0) ? "On Stack · Resolves Next" : "On Stack";
     wrap.appendChild(lbl);
+    const cardsRow = document.createElement("div");
+    cardsRow.className = "pending-cards";
     pendingList.forEach(({ obj, idx }) => {
       const li = linkedIndex(obj);
       const el = makeCardEl(obj, { zone: "stack", owner: who, legalIdx: li, stackOrder: idx });
@@ -1028,8 +1030,16 @@ function buildBoardMat(who, seat, pendingList, v) {
         if (li >= 0) answerPrompt(li);
         else openInspect(obj, who, "stack");
       });
-      wrap.appendChild(el);
+      cardsRow.appendChild(el);
     });
+    wrap.appendChild(cardsRow);
+    const topItem = pendingList.find((p) => p.idx === 0)?.obj || pendingList[0].obj;
+    if (Array.isArray(topItem.targets) && topItem.targets.length) {
+      const tEl = document.createElement("div");
+      tEl.className = "pending-target";
+      tEl.textContent = "→ " + topItem.targets.map(cleanOptionText).join(", ");
+      wrap.appendChild(tEl);
+    }
     mat.appendChild(wrap);
   }
   return mat;
@@ -1115,6 +1125,11 @@ function renderActionPanel(v) {
     return;
   }
 
+  const waitLabel = (who) => {
+    const top = (v.stack || [])[0];
+    if (top) return `Waiting for ${who} to respond to ${stripSuffix(top.name || "spell")}`;
+    return `Waiting for ${who} · ${phase}`;
+  };
   const prompt = v.prompt;
   const isMyPrompt = v.actor === v.me && prompt && Array.isArray(prompt.options) && prompt.options.length;
   if (!isMyPrompt) {
@@ -1126,9 +1141,10 @@ function renderActionPanel(v) {
     } else if (v.paused) {
       q.textContent = `Paused · waiting for ${who}`;
     } else {
-      q.dataset.waitName = who;
+      const base = waitLabel(who);
+      q.dataset.waitName = base;
       const secs = state.waitingSince ? Math.max(0, Math.floor((Date.now() - state.waitingSince) / 1000)) : 0;
-      q.textContent = secs > 0 ? `Waiting for ${who}... (${secs}s)` : `Waiting for ${who}...`;
+      q.textContent = secs > 0 ? `${base} (${secs}s)` : `${base}...`;
     }
     panel.appendChild(q);
     return;
@@ -1180,7 +1196,18 @@ function renderActionPanel(v) {
 
 function friendlyQuestion(prompt, v) {
   const m = String(prompt.message || "");
-  if (prompt.type === "SELECT" && prompt.options[0] === "Pass priority") return "";
+  if (prompt.type === "SELECT" && prompt.options[0] === "Pass priority") {
+    const top = (v.stack || [])[0];
+    if (top) {
+      const name = stripSuffix(top.name || "spell");
+      const tgt = Array.isArray(top.targets) && top.targets.length
+        ? ` → ${top.targets.map(cleanOptionText).join(", ")}`
+        : "";
+      return `Waiting to resolve: ${name}${tgt}`;
+    }
+    const mana = formatMana(v.seats?.[v.me]?.mana);
+    return mana ? `Unspent mana: ${mana}` : "";
+  }
   if (prompt.type === "ASK" && m.includes("ulligan")) return "Keep this hand?";
   if (m === "Select attackers") return "Drag creatures up to attack";
   if (m === "Select blockers") return "Drag creatures up to block";

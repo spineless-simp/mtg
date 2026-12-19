@@ -667,16 +667,31 @@ body.opp-tabletop #opponents-row .board-mat .card.tapped > .card-hover-tip {
   left: 50%;
   transform: translateX(-50%);
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 22px 12px 10px;
+  background: rgba(12, 10, 7, 0.92);
+  border: 1.5px solid rgba(247, 205, 130, 0.65);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.78);
+  border-radius: 10px;
+  z-index: 22;
+  pointer-events: auto;
+}
+.pending-cards {
+  display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 20px 10px 8px;
-  background: rgba(12, 10, 7, 0.88);
-  border: 1px solid rgba(247, 205, 130, 0.55);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72);
-  border-radius: 8px;
-  z-index: 18;
-  pointer-events: auto;
+}
+.pending-target {
+  max-width: 240px;
+  font-size: 11px;
+  color: var(--paper);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 body.opp-tabletop #opponents-row .pending-stack {
   transform: translateX(-50%) rotate(180deg);
@@ -695,12 +710,15 @@ body.opp-tabletop #opponents-row .pending-stack {
 }
 .pending-stack .card {
   width: auto;
-  height: min(148px, 20vh);
+  height: min(210px, 28vh);
   aspect-ratio: 672 / 936;
   max-height: none;
   max-width: none;
   flex-shrink: 0;
   border-color: var(--amber);
+}
+.opp-body .pending-stack .card {
+  height: min(130px, 18vh);
 }
 .stack-badge {
   position: absolute;
