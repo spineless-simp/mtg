@@ -253,6 +253,15 @@ function stripSuffix(name) {
   return idx >= 0 ? name.slice(0, idx) : String(name || "");
 }
 
+function cleanOptionText(raw) {
+  // Strip only the short " · a203" object disambiguator while preserving
+  // ability/rule text that follows it (e.g. "Sejiri Refuge · a203   {T}: Add {W}.").
+  const s = String(raw || "").trim();
+  const m = s.match(/^(.*?)\s*·\s*[0-9a-f]{4}\s+(.+)$/i);
+  if (m) return `${m[1].trim()} — ${m[2].trim()}`;
+  return stripSuffix(s).trim();
+}
+
 function requestArt(name) {
   const clean = stripSuffix(name).trim();
   if (!clean || clean === "Object" || clean === "Face-down card") return null;
@@ -991,11 +1000,11 @@ function friendlyQuestion(prompt, v) {
   if (prompt.type === "ASK" && m.includes("ulligan")) return "Keep this hand?";
   if (m === "Select attackers") return "Drag creatures up to attack";
   if (m === "Select blockers") return "Drag creatures up to block";
-  return m;
+  return m.replace(/\s*\[[0-9a-f]{3,6}\]\s*$/i, "").trim();
 }
 
 function friendlyOption(raw, prompt, v, i) {
-  const clean = stripSuffix(raw);
+  const clean = cleanOptionText(raw);
   const passing = prompt.type === "SELECT" && prompt.options[0] === "Pass priority";
   if (passing && i === 0) {
     if ((v.stack || []).length || v.active !== v.me) return "Continue";
@@ -1017,21 +1026,53 @@ function friendlyOption(raw, prompt, v, i) {
 }
 
 // ---------- Pointer drag-to-play & drag-to-attack ----------
+function createDragGhost(sourceEl, x, y) {
+  const layer = $("flight-layer");
+  const ghost = sourceEl.cloneNode(true);
+  ghost.classList.remove("tapped", "sick", "attacking", "dragging");
+  ghost.classList.add("drag-ghost");
+  const rect = sourceEl.getBoundingClientRect();
+  const w = Math.max(96, Math.min(138, rect.width || 124));
+  ghost.style.width = `${w}px`;
+  ghost.style.left = `${x - w * 0.5}px`;
+  ghost.style.top = `${y - w * (936 / 672) * 0.5}px`;
+  layer.appendChild(ghost);
+  return { ghost, halfW: w * 0.5, halfH: w * (936 / 672) * 0.5 };
+}
+
 function wireHandCard(el, obj, legalIdx) {
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    e.preventDefault();
     unlockAudio();
     const pid = e.pointerId;
     const startX = e.clientX, startY = e.clientY;
     let moved = false;
+    let drag = null;
     const cleanup = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      if (drag) { drag.ghost.remove(); drag = null; }
+      el.classList.remove("dragging");
+      $("local-board")?.classList.remove("drop-active");
     };
     const onMove = (me) => {
       if (me.pointerId !== pid) return;
-      if (Math.hypot(me.clientX - startX, me.clientY - startY) > 6) moved = true;
+      if (!moved && Math.hypot(me.clientX - startX, me.clientY - startY) > 6) {
+        moved = true;
+        drag = createDragGhost(el, me.clientX, me.clientY);
+        el.classList.add("dragging");
+      }
+      if (drag) {
+        drag.ghost.style.left = `${me.clientX - drag.halfW}px`;
+        drag.ghost.style.top = `${me.clientY - drag.halfH}px`;
+        const board = $("local-board");
+        if (board) {
+          const over = legalIdx >= 0 && me.clientX >= board.getBoundingClientRect().left;
+          board.classList.toggle("drop-active", over);
+        }
+      }
     };
     const onCancel = (ce) => {
       if (ce.pointerId !== pid) return;
@@ -1039,10 +1080,10 @@ function wireHandCard(el, obj, legalIdx) {
     };
     const onUp = (ue) => {
       if (ue.pointerId !== pid) return;
+      const boardRect = $("local-board")?.getBoundingClientRect();
+      const droppedOnBoard = Boolean(boardRect && ue.clientX >= boardRect.left);
       cleanup();
       if (legalIdx >= 0) {
-        const boardRect = $("local-board").getBoundingClientRect();
-        const droppedOnBoard = ue.clientX >= boardRect.left;
         if (!moved || droppedOnBoard) answerPrompt(legalIdx);
       } else if (!moved) {
         openInspect(obj, state.view.me, "hand");
@@ -1057,6 +1098,7 @@ function wireHandCard(el, obj, legalIdx) {
 function wireBoardCard(el, obj, who, legalIdx) {
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    e.preventDefault();
     unlockAudio();
     const v = state.view;
     if (!v.engine) {
@@ -1076,6 +1118,8 @@ function wireBoardCard(el, obj, who, legalIdx) {
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       line.hidden = true;
+      el.classList.remove("dragging");
+      $("opponents-row")?.classList.remove("drop-active");
     };
     const onMove = (me) => {
       if (me.pointerId !== pid) return;
@@ -1089,6 +1133,9 @@ function wireBoardCard(el, obj, who, legalIdx) {
         line.setAttribute("stroke", col);
         line.setAttribute("marker-end", declaringAttackers() ? "url(#arrow-red)" : "url(#arrow-blue)");
         line.hidden = false;
+        el.classList.add("dragging");
+        const localTop = $("local-board")?.getBoundingClientRect().top ?? 0;
+        $("opponents-row")?.classList.toggle("drop-active", me.clientY < localTop + 40);
       }
     };
     const onCancel = (ce) => {
@@ -1097,10 +1144,10 @@ function wireBoardCard(el, obj, who, legalIdx) {
     };
     const onUp = (ue) => {
       if (ue.pointerId !== pid) return;
+      const localTop = $("local-board")?.getBoundingClientRect().top ?? 0;
       cleanup();
       if (legalIdx >= 0) {
         if (isCombat && moved) {
-          const localTop = $("local-board").getBoundingClientRect().top;
           if (ue.clientY < localTop + 40) answerPrompt(legalIdx);
         } else {
           answerPrompt(legalIdx);

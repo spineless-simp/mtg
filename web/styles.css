@@ -468,6 +468,8 @@ body.opp-tabletop #opponents-row .board-mat {
   border: 1.5px solid rgba(247, 205, 130, 0.25);
   box-shadow: 0 5px 12px rgba(0, 0, 0, 0.62);
   overflow: hidden;
+  user-select: none;
+  touch-action: none;
   cursor: pointer;
   transition:
     transform calc(0.28s / var(--anim-scale)) cubic-bezier(0.22, 1.35, 0.45, 1),
@@ -532,6 +534,28 @@ body.opp-tabletop #opponents-row .board-mat {
 }
 .card:hover {
   z-index: 20;
+}
+.card.dragging {
+  opacity: 0.3;
+  transition: none !important;
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 95;
+  pointer-events: none;
+  transform: scale(1.08) rotate(-2deg);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.8), 0 0 0 2px var(--amber);
+  transition: none !important;
+}
+#local-board.drop-active {
+  outline: 2px dashed rgba(247, 205, 130, 0.78);
+  outline-offset: -4px;
+  border-radius: 8px;
+}
+#opponents-row.drop-active {
+  outline: 2px dashed rgba(255, 107, 74, 0.65);
+  outline-offset: -4px;
+  border-radius: 8px;
 }
 
 .card-pt, .card-counters {
