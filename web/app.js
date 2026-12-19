@@ -70,6 +70,12 @@ const state = {
   menuMode: "starter",
   menuSeats: 4,
   menuHumans: 1,
+  deckCatalog: [],
+  selectedDeckId: "",
+  previewDeckId: "",
+  previewTarget: "create",
+  loadingStart: 0,
+  loadingTimer: null,
   pollTimer: null,
   pollInFlight: false,
   // D20 roll
@@ -302,17 +308,45 @@ async function pumpArtQueue() {
               img.src = imgUrl;
               img.alt = name;
               img.draggable = false;
-              const fb = el.querySelector(".card-fallback");
-              if (fb) fb.remove();
+              const clearLoading = () => {
+                el.classList.remove("art-loading");
+                const sp = el.querySelector(".card-spinner");
+                if (sp) sp.remove();
+                const fb = el.querySelector(".card-fallback");
+                if (fb) fb.remove();
+              };
+              img.addEventListener("load", clearLoading, { once: true });
+              img.addEventListener("error", () => {
+                el.classList.remove("art-loading");
+                const sp = el.querySelector(".card-spinner");
+                if (sp) sp.remove();
+                img.remove();
+              }, { once: true });
               el.prepend(img);
             }
+          });
+        } else {
+          document.querySelectorAll(`[data-art-name="${CSS.escape(name)}"]`).forEach((el) => {
+            el.classList.remove("art-loading");
+            const sp = el.querySelector(".card-spinner");
+            if (sp) sp.remove();
           });
         }
       } else {
         state.artUrls[name] = "";
+        document.querySelectorAll(`[data-art-name="${CSS.escape(name)}"]`).forEach((el) => {
+          el.classList.remove("art-loading");
+          const sp = el.querySelector(".card-spinner");
+          if (sp) sp.remove();
+        });
       }
     } catch {
       state.artUrls[name] = "";
+      document.querySelectorAll(`[data-art-name="${CSS.escape(name)}"]`).forEach((el) => {
+        el.classList.remove("art-loading");
+        const sp = el.querySelector(".card-spinner");
+        if (sp) sp.remove();
+      });
     }
     await new Promise((r) => setTimeout(r, 95));
   }
@@ -354,6 +388,7 @@ function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx =
   if (attacking) el.classList.add("attacking");
 
   const imgUrl = requestArt(cleanName);
+  const stillFetching = cleanName && cleanName !== "Object" && cleanName !== "Face-down card" && !(cleanName in state.artUrls);
   if (imgUrl) {
     const img = document.createElement("img");
     img.src = imgUrl;
@@ -361,10 +396,16 @@ function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx =
     img.draggable = false;
     el.appendChild(img);
   } else {
+    if (stillFetching) el.classList.add("art-loading");
     const fb = document.createElement("div");
     fb.className = "card-fallback";
     fb.innerHTML = `<span class="cf-name">${esc(cleanName)}</span><span class="cf-type">${esc(obj.type || "")}</span>`;
     el.appendChild(fb);
+    if (stillFetching) {
+      const sp = document.createElement("span");
+      sp.className = "card-spinner";
+      el.appendChild(sp);
+    }
   }
 
   if (stackOrder >= 0) {
@@ -588,9 +629,37 @@ function spawnFlight(layer, from, to, key, dur, hidden) {
 }
 
 // ---------- Rendering ----------
+function startTableLoading(stageLabel = "Starting") {
+  const wrap = $("table-loading-wrap");
+  if (!wrap) return;
+  if (!state.loadingStart) state.loadingStart = Date.now();
+  wrap.hidden = false;
+  const update = () => {
+    if (!state.loadingStart) return;
+    const elapsed = (Date.now() - state.loadingStart) / 1000;
+    const pct = Math.min(92, Math.round(12 + 80 * (1 - Math.exp(-elapsed / 6.5))));
+    let text = "Connecting to table...";
+    if (stageLabel === "Recovering") text = "Restoring saved match...";
+    else if (elapsed >= 7) text = "Dealing opening hands...";
+    else if (elapsed >= 2) text = "Starting rules engine & building 400 cards...";
+    else text = "Launching rules engine...";
+    $("table-loading-fill").style.width = `${pct}%`;
+    $("table-loading-label").textContent = `${text} (${elapsed.toFixed(1)}s)`;
+  };
+  update();
+  if (!state.loadingTimer) state.loadingTimer = setInterval(update, 180);
+}
+
+function stopTableLoading() {
+  if (state.loadingTimer) { clearInterval(state.loadingTimer); state.loadingTimer = null; }
+  state.loadingStart = 0;
+  const wrap = $("table-loading-wrap");
+  if (wrap) wrap.hidden = true;
+}
+
 function buildLobbyKey(v) {
-  const roster = (v.roster || []).map((r) => `${r.seat}:${r.name}:${r.present ? 1 : 0}:${r.original ? 1 : 0}`).join(",");
-  return `${v.room}|${v.rev}|${v.inLobby ? 1 : 0}|${v.waitingForJoin ? 1 : 0}|${v.paused ? 1 : 0}|${v.allPresent ? 1 : 0}|${v.host || ""}|${v.isResume ? 1 : 0}|${v.engineError || ""}|${roster}`;
+  const roster = (v.roster || []).map((r) => `${r.seat}:${r.name}:${r.present ? 1 : 0}:${r.original ? 1 : 0}:${r.deck || ""}`).join(",");
+  return `${v.room}|${v.rev}|${v.inLobby ? 1 : 0}|${v.waitingForJoin ? 1 : 0}|${v.paused ? 1 : 0}|${v.allPresent ? 1 : 0}|${v.allDecksSelected ? 1 : 0}|${v.host || ""}|${v.isResume ? 1 : 0}|${v.engineError || ""}|${roster}`;
 }
 
 function buildRenderKey(v) {
@@ -639,10 +708,12 @@ function applyView(v) {
 
   if (v.engineError) {
     stopPolling();
+    stopTableLoading();
     setMenuMsg(v.engineError, true);
   }
   const isLobby = Boolean(state.roomId && (v.inLobby || v.waitingForJoin || (v.paused && v.missingPlayers?.length)));
   if (isLobby) {
+    stopTableLoading();
     $("table").hidden = true;
     $("floating-settings-btn").hidden = false;
     state.lastRenderKey = "";
@@ -670,11 +741,12 @@ function applyView(v) {
     state.lastRenderKey = "";
     syncWaitTimer(null);
     if (!v.engineError) {
-      setMenuMsg(v.engine ? `${v.engine}...` : "Starting game...", false);
+      startTableLoading(v.engine || "Starting");
     }
     return;
   }
 
+  stopTableLoading();
   $("menu-overlay").hidden = true;
   $("floating-settings-btn").hidden = true;
   $("table").hidden = false;
@@ -1436,14 +1508,19 @@ function renderLobbyOverlay(v) {
   $("lobby-overlay").hidden = false;
   const isResume = Boolean(v.isResume);
   const allPresent = Boolean(v.allPresent);
+  const allDecksSelected = v.allDecksSelected !== false;
+  const needDeckPick = v.menuMode === "starter" && !isResume;
   const host = v.host || "";
   const isHost = Boolean(state.user && state.user === host);
   $("lobby-title").textContent = isResume
     ? "Resume Game Lobby"
     : v.waitingForJoin
       ? "Game Lobby — Waiting for Players"
-      : "Game Lobby — Ready to Start";
+      : !allDecksSelected
+        ? "Game Lobby — Choose Decks"
+        : "Game Lobby — Ready to Start";
 
+  const deckNameById = (did) => state.deckCatalog.find((d) => d.id === did)?.name || did;
   const roster = $("lobby-roster");
   roster.innerHTML = "";
   let presentCount = 0;
@@ -1452,6 +1529,7 @@ function renderLobbyOverlay(v) {
     const row = document.createElement("div");
     row.className = "roster-row" + (r.present ? " present" : "");
     const label = r.name ? `Seat ${idx + 1} · ${r.name}` : `Seat ${idx + 1} · Waiting for player...`;
+    const deckTag = needDeckPick && r.name ? (r.deck ? ` · ${deckNameById(r.deck)}` : " · Pick deck") : "";
     const badge = !r.name
       ? "Empty"
       : r.original
@@ -1459,26 +1537,43 @@ function renderLobbyOverlay(v) {
         : idx === 0
           ? (r.present ? "Host · Present" : "Host · Absent")
           : (r.present ? "✓ Ready" : "Absent");
-    row.innerHTML = `<div class="roster-left"><span class="roster-dot"></span><span>${esc(label)}</span></div><span class="roster-badge">${esc(badge)}</span>`;
+    row.innerHTML = `<div class="roster-left"><span class="roster-dot"></span><span>${esc(label + deckTag)}</span></div><span class="roster-badge">${esc(badge)}</span>`;
     roster.appendChild(row);
   });
 
+  const deckSec = $("lobby-deck-section");
+  if (deckSec) {
+    deckSec.hidden = !needDeckPick;
+    if (needDeckPick) {
+      const myChoice = (v.deckChoices || {})[state.user] || "";
+      renderDeckPicker($("lobby-deck-list"), myChoice, "lobby", async (did) => {
+        const res = await rpc({ op: "select_deck", room: state.roomId, deckId: did });
+        if (res.error) $("lobby-error").textContent = res.error;
+        else if (res.seats) applyView(res);
+      });
+    }
+  }
+
   const expected = v.expectedHumans || (v.roster || []).length || 2;
-  $("lobby-status").textContent = allPresent
-    ? `All ${expected} players verified & present`
-    : `${presentCount} / ${expected} players present · Game cannot start until all join`;
+  $("lobby-status").textContent = !allPresent
+    ? `${presentCount} / ${expected} players present · Game cannot start until all join`
+    : !allDecksSelected
+      ? "All players present · Every human player must pick a deck"
+      : `All ${expected} players verified & ready`;
   $("lobby-invite").textContent = state.roomInvite || v.invite || "—";
   $("lobby-note").textContent = isResume
     ? "Only original players passing verification can rejoin this match."
-    : "Share the invite code so every player can join the lobby.";
+    : "Bots automatically receive random decks. Share the invite code for friends.";
 
   const startBtn = $("lobby-start-btn");
-  startBtn.disabled = !(isHost && allPresent);
+  startBtn.disabled = !(isHost && allPresent && allDecksSelected);
   startBtn.textContent = !isHost
     ? `Host: ${host || "..."}`
-    : allPresent
-      ? (isResume ? "Resume Game" : "Start Game")
-      : "Waiting...";
+    : !allPresent
+      ? "Waiting for players..."
+      : !allDecksSelected
+        ? "Waiting for decks..."
+        : (isResume ? "Resume Game" : "Start Game");
   $("lobby-delete-btn").hidden = !isHost;
 }
 
@@ -1776,12 +1871,38 @@ function maybeOpenAbilityModal(v) {
   const cardWrap = $("ability-card-wrap");
   cardWrap.innerHTML = "";
   cardWrap.classList.toggle("hand-spread", isMulligan);
+  const peekBtn = $("ability-peek-btn");
+  if (peekBtn) peekBtn.hidden = isMulligan;
   if (isMulligan && Array.isArray(v.hand) && v.hand.length) {
-    v.hand.forEach((obj) => {
+    // Show commander beside a 4-top + 3-bottom opening hand layout.
+    const mySeat = v.seats?.[v.me] || {};
+    const cmdArr = Array.isArray(mySeat.command) ? mySeat.command : [];
+    const cmdObj = cmdArr.length ? cmdArr[cmdArr.length - 1] : state.knownCommanders.get(`${v.room || state.roomId}/${v.me}`);
+    if (cmdObj) {
+      const cmdCol = document.createElement("div");
+      cmdCol.className = "mulligan-cmd-col";
+      const lbl = document.createElement("span");
+      lbl.className = "mulligan-cmd-label";
+      lbl.textContent = "Commander";
+      const cEl = makeCardEl(cmdObj, { zone: "command", owner: v.me, showTip: false });
+      cEl.addEventListener("click", () => openInspect(cmdObj, v.me, "command"));
+      cmdCol.append(lbl, cEl);
+      cardWrap.appendChild(cmdCol);
+    }
+    const rowsWrap = document.createElement("div");
+    rowsWrap.className = "mulligan-hand-rows";
+    const topRow = document.createElement("div");
+    topRow.className = "mulligan-hand-row";
+    const botRow = document.createElement("div");
+    botRow.className = "mulligan-hand-row";
+    v.hand.forEach((obj, i) => {
       const c = makeCardEl(obj, { zone: "hand", owner: v.me, showTip: false });
       c.addEventListener("click", () => openInspect(obj, v.me, "hand"));
-      cardWrap.appendChild(c);
+      (i < 4 ? topRow : botRow).appendChild(c);
     });
+    rowsWrap.appendChild(topRow);
+    if (botRow.childNodes.length) rowsWrap.appendChild(botRow);
+    cardWrap.appendChild(rowsWrap);
     cardWrap.hidden = false;
   } else {
     const src = findSourceCardForAbility(v, prompt);
@@ -1827,7 +1948,10 @@ function closeAbilityModal() {
   overlay.classList.remove("peeking", "mulligan-mode");
   overlay.hidden = true;
   const peekBtn = $("ability-peek-btn");
-  if (peekBtn) peekBtn.textContent = "Peek Board";
+  if (peekBtn) {
+    peekBtn.hidden = false;
+    peekBtn.textContent = "Peek Board";
+  }
 }
 
 // ---------- Menu / Auth / Polling ----------
@@ -1839,6 +1963,7 @@ function setMenuMsg(text, isErr = false) {
 
 function showMenu() {
   stopPolling();
+  stopTableLoading();
   state.roomId = "";
   state.roomInvite = "";
   state.lastRoom = "";
@@ -1925,12 +2050,86 @@ async function refreshLobby() {
   });
 }
 
+function renderDeckPicker(container, selectedId, target, onSelect) {
+  if (!container) return;
+  container.innerHTML = "";
+  const starterDecks = state.deckCatalog.filter((d) => String(d.id || "").startsWith("scd:"));
+  if (!starterDecks.length) {
+    container.innerHTML = '<p class="muted-note">No Starter Commander decks available yet.</p>';
+    return;
+  }
+  starterDecks.forEach((d) => {
+    const card = document.createElement("div");
+    card.className = "deck-card" + (selectedId === d.id ? " selected" : "");
+    card.innerHTML = `
+      <div class="deck-card-info">
+        <span class="deck-card-name">${esc(d.name)}</span>
+        <span class="deck-card-cmd">${esc(d.commander || "")}${d.colors ? ` · ${esc(d.colors)}` : ""}</span>
+      </div>`;
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "deck-preview-btn";
+    prevBtn.textContent = "Preview";
+    prevBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openDeckPreview(d.id, target);
+    });
+    card.addEventListener("click", () => onSelect(d.id));
+    card.appendChild(prevBtn);
+    container.appendChild(card);
+  });
+}
+
+function renderCreateDeckPicker() {
+  const dg = $("create-deck-group");
+  if (dg) dg.hidden = state.menuMode !== "starter";
+  renderDeckPicker($("create-deck-list"), state.selectedDeckId, "create", (did) => {
+    state.selectedDeckId = did;
+    renderCreateDeckPicker();
+  });
+}
+
+async function openDeckPreview(deckId, target) {
+  state.previewDeckId = deckId;
+  state.previewTarget = target;
+  $("deck-preview-title").textContent = "Loading deck...";
+  $("deck-preview-sub").textContent = "";
+  $("deck-preview-commander").innerHTML = "";
+  $("deck-preview-list").innerHTML = "";
+  $("deck-preview-overlay").hidden = false;
+  const res = await rpc({ op: "deck_preview", deckId });
+  if (res.error || !res.deck) {
+    $("deck-preview-title").textContent = res.error || "Preview unavailable";
+    return;
+  }
+  const deck = res.deck;
+  $("deck-preview-title").textContent = deck.name;
+  $("deck-preview-sub").textContent = `Commander: ${deck.commander} · ${deck.cardCount || 100} cards${deck.colors ? ` · ${deck.colors}` : ""}`;
+  if (deck.commander) {
+    $("deck-preview-commander").appendChild(
+      makeCardEl({ name: deck.commander, type: "Commander" }, { zone: "command", showTip: false })
+    );
+  }
+  const list = $("deck-preview-list");
+  list.innerHTML = "";
+  (deck.cards || []).forEach((c) => {
+    const row = document.createElement("div");
+    row.className = "deck-row" + (c.zone === "Commander" ? " commander" : "");
+    row.innerHTML = `<span>${esc(c.name)}</span><span class="deck-row-cnt">×${c.count}</span>`;
+    list.appendChild(row);
+  });
+}
+
 async function refreshDecks() {
   if (!state.token) return;
   const res = await rpc({ op: "decks" });
   if (res && Array.isArray(res.decks) && res.decks.length) {
-    $("server-decks-note").textContent =
-      `Server decks (${res.decks.length}): ${res.decks.slice(0, 4).map((d) => d.name).join(", ")}`;
+    state.deckCatalog = res.decks;
+    const starterDecks = res.decks.filter((d) => String(d.id || "").startsWith("scd:"));
+    $("server-decks-note").textContent = starterDecks.length
+      ? "Bots receive random decks automatically."
+      : `Server decks (${res.decks.length}): ${res.decks.slice(0, 4).map((d) => d.name).join(", ")}`;
+    renderCreateDeckPicker();
   }
 }
 
@@ -2060,6 +2259,8 @@ function wireEvents() {
       if (row.dataset.group === "mode") {
         state.menuMode = btn.dataset.val;
         $("humans-group").hidden = state.menuMode === "manual";
+        const dg = $("create-deck-group");
+        if (dg) dg.hidden = state.menuMode !== "starter";
       } else if (row.dataset.group === "seats") {
         state.menuSeats = Number(btn.dataset.val);
       } else if (row.dataset.group === "humans") {
@@ -2072,17 +2273,24 @@ function wireEvents() {
   $("create-game-btn").addEventListener("click", async () => {
     unlockAudio();
     const humans = state.menuMode === "manual" ? state.menuSeats : Math.min(state.menuSeats, Math.max(1, state.menuHumans));
-    setMenuMsg("Creating game...");
-    const res = await rpc({
+    const hasStarterList = state.deckCatalog.some((d) => String(d.id || "").startsWith("scd:"));
+    if (state.menuMode === "starter" && hasStarterList && !state.selectedDeckId) {
+      setMenuMsg("Select your Commander deck before starting.", true);
+      return;
+    }
+    setMenuMsg("");
+    if (humans === 1) startTableLoading("Starting");
+    const payload = {
       op: "create",
       capacity: state.menuSeats,
       requirePresence: true,
       expectedHumans: humans,
       menuMode: state.menuMode,
       useLobby: humans > 1,
-    });
-    if (res.error) { setMenuMsg(res.error, true); return; }
-    setMenuMsg("");
+    };
+    if (state.menuMode === "starter" && state.selectedDeckId) payload.deckId = state.selectedDeckId;
+    const res = await rpc(payload);
+    if (res.error) { stopTableLoading(); setMenuMsg(res.error, true); return; }
     state.roomInvite = res.invite || "";
     enterRoom(res.room, "");
   });
@@ -2129,6 +2337,25 @@ function wireEvents() {
     const ov = $("ability-overlay");
     ov.classList.toggle("peeking");
     $("ability-peek-btn").textContent = ov.classList.contains("peeking") ? "Back to Choice" : "Peek Board";
+  });
+  const closeDeckPreview = () => { $("deck-preview-overlay").hidden = true; };
+  $("deck-preview-close-btn")?.addEventListener("click", closeDeckPreview);
+  $("deck-preview-done-btn")?.addEventListener("click", closeDeckPreview);
+  $("deck-preview-overlay")?.addEventListener("click", (e) => {
+    if (e.target.id === "deck-preview-overlay") closeDeckPreview();
+  });
+  $("deck-preview-select-btn")?.addEventListener("click", async () => {
+    const did = state.previewDeckId;
+    closeDeckPreview();
+    if (!did) return;
+    if (state.previewTarget === "lobby" && state.roomId) {
+      const res = await rpc({ op: "select_deck", room: state.roomId, deckId: did });
+      if (res.error) $("lobby-error").textContent = res.error;
+      else if (res.seats) applyView(res);
+    } else {
+      state.selectedDeckId = did;
+      renderCreateDeckPicker();
+    }
   });
   $("inspect-overlay").addEventListener("click", () => { $("inspect-overlay").hidden = true; });
   $("zone-close-btn").addEventListener("click", () => { $("zone-overlay").hidden = true; });
@@ -2228,7 +2455,8 @@ function wireEvents() {
       return;
     }
     if (e.key === "Escape") {
-      if (!$("inspect-overlay").hidden) $("inspect-overlay").hidden = true;
+      if (!$("deck-preview-overlay")?.hidden) $("deck-preview-overlay").hidden = true;
+      else if (!$("inspect-overlay").hidden) $("inspect-overlay").hidden = true;
       else if (!$("zone-overlay").hidden) $("zone-overlay").hidden = true;
       else if (state.historyOpen) {
         state.historyOpen = false;

@@ -138,6 +138,10 @@
             </div>
           </div>
           <p id="composition-note" class="muted-note">1 human + 3 bots</p>
+          <div id="create-deck-group" class="choice-group">
+            <span class="choice-label">Your Deck</span>
+            <div id="create-deck-list" class="deck-picker-grid"></div>
+          </div>
           <p id="server-decks-note" class="muted-note"></p>
           <div class="btn-row">
             <button id="create-game-btn" type="button" class="primary-btn wide">Create &amp; Enter Table</button>
@@ -166,6 +170,10 @@
         </div>
       </section>
 
+      <div id="table-loading-wrap" class="table-loading-wrap" hidden>
+        <div class="timer-track loading-track"><div id="table-loading-fill" class="timer-fill loading-fill"></div></div>
+        <span id="table-loading-label" class="muted-note">Starting table...</span>
+      </div>
       <p id="menu-msg" class="menu-msg"></p>
       <footer class="menu-footer">
         <button id="menu-settings-btn" type="button" class="ghost-btn">Settings</button>
@@ -179,6 +187,10 @@
     <div class="modal-card lobby-card">
       <h2 id="lobby-title">Game Lobby</h2>
       <div id="lobby-roster" class="roster-list"></div>
+      <div id="lobby-deck-section" class="lobby-deck-section" hidden>
+        <span class="choice-label">Choose Your Deck</span>
+        <div id="lobby-deck-list" class="deck-picker-grid"></div>
+      </div>
       <p id="lobby-status" class="lobby-status"></p>
       <div class="invite-box">
         <span>Invite Code</span>
@@ -232,6 +244,27 @@
       <div class="ability-footer">
         <button id="ability-peek-btn" type="button" class="ghost-btn small">Peek Board</button>
         <span class="muted-note">1–9 to pick · Esc to cancel</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Deck Preview Modal -->
+  <div id="deck-preview-overlay" class="modal-backdrop" hidden>
+    <div class="modal-card deck-preview-card">
+      <header class="zone-header">
+        <div>
+          <h2 id="deck-preview-title">Deck Preview</h2>
+          <p id="deck-preview-sub" class="muted-note"></p>
+        </div>
+        <button id="deck-preview-close-btn" type="button" class="ghost-btn small">Close (Esc)</button>
+      </header>
+      <div class="deck-preview-body">
+        <div id="deck-preview-commander" class="deck-preview-cmd"></div>
+        <div id="deck-preview-list" class="deck-preview-list"></div>
+      </div>
+      <div class="btn-row">
+        <button id="deck-preview-select-btn" type="button" class="primary-btn">Select This Deck</button>
+        <button id="deck-preview-done-btn" type="button" class="secondary-btn">Close</button>
       </div>
     </div>
   </div>

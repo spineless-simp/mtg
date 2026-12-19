@@ -176,7 +176,7 @@ def save(db, state):
 
 
 class Provider:
-    def __init__(self, folder, room, humans, fmt, quick, scenario=False, rewind=False, *, seats=None, starter=None):
+    def __init__(self, folder, room, humans, fmt, quick, scenario=False, rewind=False, *, seats=None, starter=None, starter_lines=None):
         if seats is None:
             seats = 3 if humans == 1 else humans
         if type(seats) is not int or not (2 <= seats <= 4 and 1 <= humans <= seats):
@@ -200,7 +200,7 @@ class Provider:
                 if rewind:
                     raise RuntimeError('Cannot rewind a table that has not been created.')
                 engine_state = dict(
-                    starter=Path(starter).read_text().splitlines() if starter else None,
+                    starter=list(starter_lines) if starter_lines is not None else (Path(starter).read_text().splitlines() if starter else None),
                     direct=True, pace=not scenario and humans < seats, seats=seats, views=[],
                     journal=[dict(a) for a in SCENARIO_ANSWERS] if scenario else [],
                     hashes=[],

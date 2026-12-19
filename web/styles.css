@@ -539,6 +539,41 @@ body.opp-tabletop #opponents-row .board-mat {
   border-color: #c9a76a;
 }
 
+.card.art-loading .card-fallback {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(110deg, #211c16 25%, #342b1f 48%, #211c16 70%);
+  background-size: 220% 100%;
+  animation: card-shimmer 1.25s ease-in-out infinite;
+}
+.card-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(247, 205, 130, 0.28);
+  border-top-color: var(--amber);
+  animation: card-spin 0.8s linear infinite;
+  pointer-events: none;
+  z-index: 4;
+}
+@keyframes card-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+@keyframes card-spin {
+  to { transform: rotate(360deg); }
+}
+body.motion-reduced .card.art-loading .card-fallback,
+body.motion-reduced .card-spinner,
+body.motion-instant .card.art-loading .card-fallback,
+body.motion-instant .card-spinner {
+  animation: none;
+}
+
 .card.tapped {
   transform: rotate(90deg) scale(0.92);
 }
@@ -1423,7 +1458,7 @@ body.opp-tabletop #opponents-row .pending-stack {
   margin-bottom: 14px;
 }
 #ability-overlay.mulligan-mode .ability-stage {
-  width: min(1320px, 96vw);
+  width: min(1420px, 97vw);
 }
 #ability-overlay.peeking {
   background: transparent;
@@ -1451,17 +1486,48 @@ body.opp-tabletop #opponents-row .pending-stack {
 }
 .ability-card-wrap.hand-spread {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 24px;
   max-width: 100%;
 }
+.mulligan-cmd-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-right: 18px;
+  border-right: 1px solid rgba(247, 205, 130, 0.35);
+  flex-shrink: 0;
+}
+.mulligan-cmd-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--amber);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.mulligan-hand-rows {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.mulligan-hand-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
 .ability-card-wrap.hand-spread .card {
-  width: clamp(128px, 12vw, 196px);
+  width: clamp(144px, 12.2vw, 224px);
   height: auto;
-  max-height: 46vh;
+  max-height: 36vh;
   aspect-ratio: 672 / 936;
   cursor: pointer;
+}
+.ability-card-wrap.hand-spread .mulligan-cmd-col .card {
+  width: clamp(138px, 11.5vw, 206px);
+  max-height: 38vh;
 }
 .ability-card-wrap .card {
   width: min(240px, 50vw);
@@ -1599,6 +1665,110 @@ body.opp-tabletop #opponents-row .pending-stack {
   max-height: none;
   max-width: none;
 }
+
+/* Table startup loading bar */
+.table-loading-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 4px;
+}
+.loading-track {
+  width: 100%;
+  max-width: 440px;
+}
+.loading-fill {
+  width: 8%;
+  transition: width 0.25s ease;
+}
+
+/* Deck picker & preview */
+.deck-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 6px;
+}
+.deck-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1.5px solid rgba(217, 189, 132, 0.32);
+  background: rgba(20, 16, 12, 0.9);
+  color: var(--paper);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.deck-card:hover { border-color: rgba(247, 205, 130, 0.72); background: rgba(38, 30, 20, 0.95); }
+.deck-card.selected {
+  border-color: var(--amber);
+  background: rgba(58, 44, 24, 0.96);
+  box-shadow: 0 0 0 1px var(--amber);
+}
+.deck-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.deck-card-name { font-size: 13px; font-weight: 700; color: var(--paper); }
+.deck-card-cmd { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deck-preview-btn {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(247, 205, 130, 0.45);
+  background: rgba(14, 12, 9, 0.85);
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.deck-preview-btn:hover { background: rgba(247, 205, 130, 0.16); }
+.lobby-deck-section { margin: 12px 0; }
+.deck-preview-card { width: min(860px, 95vw); max-height: 86vh; display: flex; flex-direction: column; gap: 12px; }
+.deck-preview-body {
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  gap: 16px;
+  min-height: 0;
+  overflow: hidden;
+  flex: 1;
+}
+.deck-preview-cmd .card {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 672 / 936;
+  max-height: 46vh;
+  max-width: none;
+  cursor: default;
+}
+.deck-preview-list {
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 12px;
+  align-content: start;
+  padding-right: 4px;
+  max-height: 52vh;
+}
+.deck-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--paper);
+}
+.deck-row:nth-child(even) { background: rgba(255, 235, 202, 0.04); }
+.deck-row.commander { background: rgba(247, 205, 130, 0.16); color: var(--amber); font-weight: 700; }
+.deck-row-cnt { color: var(--amber); font-weight: 700; flex-shrink: 0; }
 
 /* History Drawer */
 #history-drawer {

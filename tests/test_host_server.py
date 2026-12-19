@@ -115,6 +115,62 @@ class HostServerTest(unittest.TestCase):
         finally:
             server.deck_catalog_fn = None
 
+    def test_starter_deck_preview_selection_gate_and_bot_random(self):
+        import host_server  # noqa: E402
+        scd = self.folder / "scd"
+        scd.mkdir(parents=True, exist_ok=True)
+        for stem, title, cmd in (
+            ("DraconicDestruction", "Draconic Destruction", "Atarka, World Render"),
+            ("FirstFlight", "First Flight", "Isperia, Supreme Judge"),
+            ("GraveDanger", "Grave Danger", "Gisa and Geralf"),
+            ("TokenTriumph", "Token Triumph", "Emmara, Soul of the Accord"),
+        ):
+            payload = dict(data=dict(
+                name=title,
+                commander=[dict(name=cmd, count=1, type="Legendary Creature")],
+                mainBoard=[dict(name=f"Forest {stem}", count=99, type="Basic Land")],
+            ))
+            (scd / f"{stem}.json").write_text(json.dumps(payload))
+        starter_txt = scd / "decks.txt"
+        starter_txt.write_text("Forest\n")
+        server.deck_catalog_fn = lambda: host_server.list_decks(self.folder, starter_txt)
+        server.deck_preview_fn = lambda did: host_server.preview_deck(starter_txt, did)
+        try:
+            t1 = self.post(dict(v=2, op="register", name="HostP", password="longpassword1", invite=self.reg_code))["token"]
+            t2 = self.post(dict(v=2, op="register", name="GuestP", password="longpassword2", invite=self.reg_code))["token"]
+            cat = self.post(dict(v=2, op="decks", token=t1))["decks"]
+            scd_ids = [d["id"] for d in cat if d["id"].startswith("scd:")]
+            self.assertEqual(len(scd_ids), 4)
+
+            prev = self.post(dict(v=2, op="deck_preview", token=t1, deckId="scd:DraconicDestruction"))
+            self.assertEqual(prev["deck"]["commander"], "Atarka, World Render")
+            self.assertEqual(sum(c["count"] for c in prev["deck"]["cards"]), 100)
+
+            created = self.post(dict(
+                v=2, op="create", token=t1, capacity=4, requirePresence=True,
+                expectedHumans=2, menuMode="starter", useLobby=True, deckId="scd:DraconicDestruction",
+            ))
+            room, invite = created["room"], created["invite"]
+            self.assertFalse(created["allDecksSelected"])
+            self.post(dict(v=2, op="join", token=t2, invite=invite))
+
+            # Cannot start until GuestP picks a deck.
+            blocked = self.post(dict(v=2, op="start_lobby", token=t1, room=room))
+            self.assertIn("Waiting for deck selection", blocked.get("error", ""))
+
+            picked = self.post(dict(v=2, op="select_deck", token=t2, room=room, deckId="scd:GraveDanger"))
+            self.assertTrue(picked["allDecksSelected"])
+
+            # Match decks: seat 0 = HostP's choice, seat 1 = GuestP's choice, seats 2..3 = random bots (400 lines).
+            lines = host_server.build_match_starter_lines(self.folder, room, 4, 2, starter_txt)
+            self.assertEqual(len(lines), 400)
+            self.assertEqual(lines[0], "Atarka, World Render")
+            self.assertEqual(lines[100], "Gisa and Geralf")
+            self.assertEqual({lines[200], lines[300]}, {"Isperia, Supreme Judge", "Emmara, Soul of the Accord"})
+        finally:
+            server.deck_catalog_fn = None
+            server.deck_preview_fn = None
+
     def test_static_web_and_asset_serving_and_traversal_blocked(self):
         import urllib.error
         self.httpd.static_root = ROOT

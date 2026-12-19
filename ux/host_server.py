@@ -11,17 +11,21 @@ registration code with friends. Friends only need the native Hearth client:
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
+import random
 import shutil
 import signal
+import sqlite3
 import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import urllib.request
+from contextlib import closing
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "league"))
@@ -55,9 +59,91 @@ def default_state_dir():
     return base / "hearth" / "server"
 
 
+STARTER_DECKS = (
+    ("DraconicDestruction", "Draconic Destruction", "RG"),
+    ("FirstFlight", "First Flight", "WU"),
+    ("GraveDanger", "Grave Danger", "UB"),
+    ("TokenTriumph", "Token Triumph", "GW"),
+)
+
+
+def load_starter_records(starter_path):
+    if not starter_path:
+        return []
+    root = starter_path.parent
+    records = []
+    for stem, fallback_name, colors in STARTER_DECKS:
+        jpath = root / f"{stem}.json"
+        if not jpath.is_file():
+            records = []
+            break
+        try:
+            data = json.loads(jpath.read_text())["data"]
+        except (OSError, ValueError, KeyError):
+            records = []
+            break
+        commander = data["commander"][0]["name"]
+        lines = []
+        cards = []
+        for zone, label in (("commander", "Commander"), ("mainBoard", "Main")):
+            for c in data[zone]:
+                cnt = int(c["count"])
+                cname = c["name"]
+                lines.extend([cname] * cnt)
+                cards.append(dict(
+                    name=cname, count=cnt, zone=label,
+                    type=c.get("type", ""), manaCost=c.get("manaCost", ""),
+                ))
+        if len(lines) != 100:
+            records = []
+            break
+        records.append(dict(
+            id=f"scd:{stem}",
+            name=data.get("name") or fallback_name,
+            commander=commander,
+            colors=colors,
+            cardCount=100,
+            format="commander",
+            source="server",
+            lines=lines,
+            cards=cards,
+        ))
+    if records:
+        return records
+    if starter_path.is_file():
+        all_lines = [ln.strip() for ln in starter_path.read_text().splitlines() if ln.strip()]
+        if len(all_lines) >= 400:
+            for idx, (stem, name, colors) in enumerate(STARTER_DECKS):
+                block = all_lines[idx * 100:(idx + 1) * 100]
+                if len(block) != 100:
+                    continue
+                counts = {}
+                for cname in block[1:]:
+                    counts[cname] = counts.get(cname, 0) + 1
+                cards = [dict(name=block[0], count=1, zone="Commander", type="", manaCost="")]
+                for cname, cnt in sorted(counts.items()):
+                    cards.append(dict(name=cname, count=cnt, zone="Main", type="", manaCost=""))
+                records.append(dict(
+                    id=f"scd:{stem}",
+                    name=name,
+                    commander=block[0],
+                    colors=colors,
+                    cardCount=100,
+                    format="commander",
+                    source="server",
+                    lines=block,
+                    cards=cards,
+                ))
+    return records
+
+
 def list_decks(folder, starter_path):
     decks = []
-    if starter_path and starter_path.is_file():
+    starter_records = load_starter_records(starter_path)
+    if starter_records:
+        for rec in starter_records:
+            decks.append({k: rec[k] for k in ("id", "name", "commander", "colors", "cardCount", "format", "source")})
+    elif starter_path and starter_path.is_file():
         decks.append(dict(id="starter", name="Starter Commander 2022",
                           format="commander", source="server"))
     decks.append(dict(id="training", name="Rat Colony Training",
@@ -74,15 +160,64 @@ def list_decks(folder, starter_path):
     return decks
 
 
+def preview_deck(starter_path, deck_id):
+    for rec in load_starter_records(starter_path):
+        if rec["id"] == deck_id:
+            return {k: rec[k] for k in ("id", "name", "commander", "colors", "cardCount", "format", "cards")}
+    return None
+
+
+def build_match_starter_lines(folder, room, cap, humans, starter_path):
+    records = load_starter_records(starter_path)
+    if not records:
+        return None
+    by_id = {r["id"]: r for r in records}
+    choices = {}
+    human_names = []
+    with closing(sqlite3.connect(folder / "league.sqlite")) as db:
+        row = db.execute("SELECT state FROM rooms WHERE room=?", (room,)).fetchone()
+        if row:
+            st = json.loads(row[0])
+            choices = st.get("deckChoices") or {}
+            human_names = [p["name"] for p in st.get("seats", [])[:humans]]
+    if not choices:
+        return None
+    lines = []
+    used = set()
+    for nm in human_names:
+        did = choices.get(nm, "")
+        rec = by_id.get(did)
+        if rec is None:
+            raise RuntimeError(f"Deck '{did}' not available for player '{nm}'")
+        lines.extend(rec["lines"])
+        used.add(rec["id"])
+    rng = random.SystemRandom()
+    bot_count = max(0, cap - len(human_names))
+    remaining = [r for r in records if r["id"] not in used]
+    rng.shuffle(remaining)
+    for _ in range(bot_count):
+        if remaining:
+            rec = remaining.pop()
+        else:
+            rec = rng.choice(records)
+        lines.extend(rec["lines"])
+    return lines
+
+
 def make_engine_factory(folder, starter_path):
     def start_engine(room, cap, humans, mode):
         with server.provider_lock:
             if room in server.active_providers:
                 return
-            starter = starter_path if mode == "starter" and starter_path and starter_path.is_file() else None
+            starter = None
+            starter_lines = None
+            if mode == "starter":
+                starter_lines = build_match_starter_lines(folder, room, cap, humans, starter_path)
+                if starter_lines is None and starter_path and starter_path.is_file():
+                    starter = starter_path
             prov = engine.Provider(
                 folder, room, humans, "commander", False,
-                seats=cap, starter=starter,
+                seats=cap, starter=starter, starter_lines=starter_lines,
             )
             server.active_providers[room] = prov
     return start_engine
@@ -243,6 +378,7 @@ def main():
     server.PRESENCE_TIMEOUT = max(4.0, args.presence_timeout)
     server.engine_factory = make_engine_factory(folder, args.starter_decks)
     server.deck_catalog_fn = lambda: list_decks(folder, args.starter_decks)
+    server.deck_preview_fn = lambda deck_id: preview_deck(args.starter_decks, deck_id)
     server.static_root = ROOT
     (folder / "decks").mkdir(parents=True, exist_ok=True)
 

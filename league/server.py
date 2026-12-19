@@ -55,6 +55,7 @@ presence = {}  # room -> {player_name: last_seen_monotonic}
 PRESENCE_TIMEOUT = 6.0
 engine_factory = None  # optional callback(state, room) set by launcher
 deck_catalog_fn = None  # optional callback() -> list of {id, name, format, source}
+deck_preview_fn = None  # optional callback(deck_id) -> dict(id, name, commander, cards)
 static_root = None      # optional Path enabling safe GET serving of web/ and assets/
 active_providers = {}
 
@@ -166,15 +167,21 @@ def build_lobby_info(state):
         seen = presence.get(state['room'], {})
         now = time.monotonic()
         roster = []
+        choices = state.get('deckChoices', {}) if isinstance(state.get('deckChoices'), dict) else {}
         for idx in range(expected):
             if idx < len(names):
                 nm = names[idx]
                 present = (nm not in missing) and (now - seen.get(nm, 0.0) < PRESENCE_TIMEOUT)
-                roster.append(dict(seat=idx, name=nm, present=present, original=bool(state.get('locked'))))
+                roster.append(dict(seat=idx, name=nm, present=present,
+                                   original=bool(state.get('locked')), deck=choices.get(nm, '')))
             else:
-                roster.append(dict(seat=idx, name='', present=False, original=False))
+                roster.append(dict(seat=idx, name='', present=False, original=False, deck=''))
     is_resume = bool(state.get('hasStarted')) or bool(
         'engine' in state and state['engine'].get('hashes')
+    )
+    need_decks = (state.get('menuMode') == 'starter') and ('engine' not in state)
+    all_decks_selected = (not need_decks) or (
+        len(names) >= expected and all(bool(choices.get(nm)) for nm in names)
     )
     return dict(
         invite=state['invite'],
@@ -184,6 +191,9 @@ def build_lobby_info(state):
         originalPlayers=names,
         inLobby=bool(state.get('inLobby')),
         allPresent=(not state.get('waitingForJoin')) and (not state.get('missingPlayers')),
+        allDecksSelected=all_decks_selected,
+        deckChoices=choices,
+        menuMode=state.get('menuMode', ''),
         isResume=is_resume,
         host=names[0] if names else '',
         roster=roster,
@@ -549,7 +559,7 @@ def dispatch(db, q):
     op = string(q, 'op')
     if op in ('register', 'login'):
         return authenticate(db, q)
-    if op not in ('view', 'lobby', 'decks'):
+    if op not in ('view', 'lobby', 'decks', 'deck_preview'):
         db.execute('BEGIN IMMEDIATE')
     token = digest(string(q, 'token'))
     user = db.execute('SELECT name FROM sessions WHERE id=? AND expires>?',
@@ -567,6 +577,13 @@ def dispatch(db, q):
             dict(id='starter', name='Starter Commander 2022', format='commander', source='server'),
             dict(id='training', name='Rat Colony Training', format='commander', source='server'),
         ])
+    if op == 'deck_preview':
+        fields(q, 'v op token deckId')
+        deck_id = string(q, 'deckId', 96)
+        check(deck_preview_fn is not None, 'Deck preview unavailable')
+        info = deck_preview_fn(deck_id)
+        check(info is not None, 'Deck not found')
+        return dict(deck=info)
     if op == 'lobby':
         fields(q, 'v op token')
         rooms = []
@@ -610,6 +627,7 @@ def dispatch(db, q):
             if 'expectedHumans' in q: allowed.add('expectedHumans')
             if 'menuMode' in q: allowed.add('menuMode')
             if 'useLobby' in q: allowed.add('useLobby')
+            if 'deckId' in q: allowed.add('deckId')
             check(set(q) <= allowed and {'v', 'op', 'token', 'capacity'} <= set(q))
         cap = integer(q, 'capacity', 2, 4)
         if expected_humans is not None:
@@ -618,6 +636,9 @@ def dispatch(db, q):
         s = dict(room=room, invite=invite, capacity=cap,
                  turn=0, log=[[name, "Opened the table"]], seats=[seat(name,settings)],
                  versions=VERSION, paused=False, rev=1)
+        if 'deckId' in q and q.get('deckId'):
+            deck_id = string(q, 'deckId', 96)
+            s['deckChoices'] = {name: deck_id}
         if require_presence:
             s['requirePresence'] = True
             s['expectedHumans'] = expected_humans or cap
@@ -692,6 +713,11 @@ def dispatch(db, q):
                     and s.get('menuMode') in ('starter', 'training')
                     and 'engine' not in s and engine_factory is not None):
                 queue_engine_start(room, s['capacity'], s['expectedHumans'], s['menuMode'])
+    elif op == 'select_deck':
+        fields(q, 'v op token room deckId')
+        check('engine' not in s, 'Game already started')
+        deck_id = string(q, 'deckId', 96)
+        s.setdefault('deckChoices', {})[name] = deck_id
     elif op == 'start_lobby':
         fields(q, 'v op token room')
         check(s.get('requirePresence'), 'Lobby not enabled')
@@ -701,6 +727,10 @@ def dispatch(db, q):
         check(not s.get('waitingForJoin'), 'Waiting for all players to join')
         miss = missing_players(s)
         check(not miss, 'Waiting for all players: ' + ', '.join(miss))
+        if s.get('menuMode') == 'starter' and 'engine' not in s:
+            choices = s.get('deckChoices', {})
+            missing_decks = [p['name'] for p in s['seats'] if not choices.get(p['name'])]
+            check(not missing_decks, 'Waiting for deck selection: ' + ', '.join(missing_decks))
         s['inLobby'] = False
         s['hasStarted'] = True
         s['locked'] = True

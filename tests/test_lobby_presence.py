@@ -254,6 +254,9 @@ class LobbyPresenceTest(unittest.TestCase):
         self.assertTrue(created["inLobby"])
 
         self.call(dict(v=2, op="join", token=self.tokens["Cedar"], invite=invite))
+        # Both humans pick decks before host starts (required for starter mode).
+        self.call(dict(v=2, op="select_deck", token=self.tokens["Maple"], room=room, deckId="scd:DraconicDestruction"))
+        self.call(dict(v=2, op="select_deck", token=self.tokens["Cedar"], room=room, deckId="scd:FirstFlight"))
         self.call(dict(v=2, op="start_lobby", token=self.tokens["Maple"], room=room))
         server.flush_engine_starts()
         self.assertEqual(started, [(room, 4, 2, "starter")])
