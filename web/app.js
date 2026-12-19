@@ -37,6 +37,7 @@ const $ = (id) => document.getElementById(id);
 const SETTINGS_KEY = "hearth.settings.v1";
 const SESSION_KEY = "hearth.session.v1";
 const ART_CACHE_KEY = "hearth.art.v1";
+const SEEN_ROLLS_KEY = "hearth.seenRolls.v1";
 
 const DEFAULT_SETTINGS = {
   animSpeed: 1,
@@ -72,7 +73,7 @@ const state = {
   pollTimer: null,
   pollInFlight: false,
   // D20 roll
-  seenRollRoom: "",
+  seenRollRooms: new Set(loadJSON(SEEN_ROLLS_KEY, [])),
   diceActive: false,
   diceTimer: null,
   // Respond flow
@@ -1359,10 +1360,21 @@ function renderLobbyOverlay(v) {
 }
 
 // ---------- Animated D20 turn-order roll ----------
+function markRollSeen(roomId) {
+  if (!roomId) return;
+  state.seenRollRooms.add(roomId);
+  try {
+    const arr = Array.from(state.seenRollRooms).slice(-100);
+    localStorage.setItem(SEEN_ROLLS_KEY, JSON.stringify(arr));
+  } catch {}
+}
+
 function maybeStartDiceRoll(v) {
   if (!v.diceRoll || !Array.isArray(v.diceRoll.rolls) || !state.roomId) return;
-  if (state.seenRollRoom === state.roomId) return;
-  state.seenRollRoom = state.roomId;
+  if (state.seenRollRooms.has(state.roomId)) return;
+  markRollSeen(state.roomId);
+  // Never replay the opening turn-order roll when rejoining a game already past turn 1.
+  if (typeof v.turn === "number" && v.turn > 1) return;
   if (state.settings.motion === "instant") return;
   const rolls = v.diceRoll.rolls;
   const winner = v.diceRoll.winner;
@@ -1635,7 +1647,6 @@ function showMenu() {
   syncWaitTimer(null);
   state.view = null;
   state.fullHistory = [];
-  state.seenRollRoom = "";
   closeRespond();
   closeAbilityModal();
   $("lobby-overlay").hidden = true;
@@ -1732,7 +1743,6 @@ async function enterRoom(roomId, invite = "") {
   state.lastLobbyKey = "";
   state.knownCommanders.clear();
   syncWaitTimer(null);
-  state.seenRollRoom = "";
   state.fullHistory = [];
   state.submittedSeq = -1;
   state.dismissedRespond.clear();
