@@ -689,6 +689,13 @@ function applyView(v) {
   }
   if (state.submittedSeq !== v.sequence) state.submittedSeq = -1;
 
+  syncWaitTimer(v);
+  maybeStartDiceRoll(v);
+  const wasAbility = state.abilityOpen;
+  const wasRespond = state.respondOpen;
+  maybeOpenAbilityModal(v);
+  maybeOpenRespond(v);
+
   // Only rebuild the table DOM when game state actually changed.
   // Rebuilding on every unchanged poll dropped mouse clicks and restarted CSS hover transitions.
   const rkey = buildRenderKey(v);
@@ -704,12 +711,9 @@ function applyView(v) {
     const nextRects = captureRects();
     launchFlights(prevRects, nextRects, prevHands, v);
     state.prevRects = nextRects;
+  } else if (wasAbility !== state.abilityOpen || wasRespond !== state.respondOpen) {
+    renderActionPanel(v);
   }
-
-  syncWaitTimer(v);
-  maybeStartDiceRoll(v);
-  maybeOpenAbilityModal(v);
-  maybeOpenRespond(v);
 }
 
 function renderTable(v) {
@@ -1600,6 +1604,8 @@ async function dismissRespond(passNow) {
       state.dismissedRespond.delete(seq);
       maybeOpenRespond(state.view);
     }
+  } else if (state.view) {
+    renderActionPanel(state.view);
   }
 }
 

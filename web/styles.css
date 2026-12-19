@@ -663,20 +663,23 @@ body.opp-tabletop #opponents-row .board-mat .card.tapped > .card-hover-tip {
 /* Keep per-mat pending stack upright even when opponent board is flipped */
 .pending-stack {
   position: absolute;
-  inset: 0;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 18px 8px 8px;
-  background: rgba(7, 6, 5, 0.72);
-  backdrop-filter: blur(2px);
-  border-radius: 6px;
+  padding: 20px 10px 8px;
+  background: rgba(12, 10, 7, 0.88);
+  border: 1px solid rgba(247, 205, 130, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72);
+  border-radius: 8px;
   z-index: 18;
   pointer-events: auto;
 }
 body.opp-tabletop #opponents-row .pending-stack {
-  transform: rotate(180deg);
+  transform: translateX(-50%) rotate(180deg);
 }
 .pending-label {
   position: absolute;
@@ -691,7 +694,12 @@ body.opp-tabletop #opponents-row .pending-stack {
   white-space: nowrap;
 }
 .pending-stack .card {
-  width: 82px;
+  width: auto;
+  height: min(148px, 20vh);
+  aspect-ratio: 672 / 936;
+  max-height: none;
+  max-width: none;
+  flex-shrink: 0;
   border-color: var(--amber);
 }
 .stack-badge {
