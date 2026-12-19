@@ -658,6 +658,8 @@ function applyView(v) {
     return;
   }
   state.lastLobbyKey = "";
+  const cp = $("center-prompt");
+  if (cp) { cp.innerHTML = ""; cp.hidden = true; }
   $("lobby-overlay").hidden = true;
 
   const seats = v.seats || [];
@@ -1069,30 +1071,43 @@ function buildZoneGrid(who, seat, v, compact, hideCommand = false) {
 
 function renderActionPanel(v) {
   const panel = $("action-panel");
+  const cp = $("center-prompt");
   panel.innerHTML = "";
+  if (cp) { cp.innerHTML = ""; cp.hidden = true; }
+
   const phase = PHASE_NAMES[v.phase] || v.phase || "Free play";
   const phEl = document.createElement("div");
   phEl.className = "panel-phase";
   phEl.textContent = phase;
   panel.appendChild(phEl);
 
+  const modalBlocking = Boolean(state.abilityOpen || state.respondOpen || state.diceActive);
+
   if (!v.engine) {
     const q = document.createElement("div");
     q.className = "panel-question";
-    q.textContent = "Free table · Drag cards to play, click to tap";
+    q.textContent = "Free table";
     panel.appendChild(q);
-    const row = document.createElement("div");
-    row.className = "panel-options";
-    const dBtn = document.createElement("button");
-    dBtn.className = "opt-btn";
-    dBtn.textContent = "Draw Card (D)";
-    dBtn.onclick = () => sendAction("draw");
-    const pBtn = document.createElement("button");
-    pBtn.className = "opt-btn primary";
-    pBtn.textContent = "Pass Turn (Space)";
-    pBtn.onclick = () => sendAction("pass");
-    row.append(dBtn, pBtn);
-    panel.appendChild(row);
+    if (cp && !modalBlocking && !v.paused) {
+      const bar = document.createElement("div");
+      bar.className = "cp-bar";
+      const row = document.createElement("div");
+      row.className = "cp-buttons";
+      const dBtn = document.createElement("button");
+      dBtn.type = "button";
+      dBtn.className = "opt-btn";
+      dBtn.textContent = "Draw Card (D)";
+      dBtn.onclick = () => sendAction("draw");
+      const pBtn = document.createElement("button");
+      pBtn.type = "button";
+      pBtn.className = "opt-btn primary";
+      pBtn.textContent = "Pass Turn (Space)";
+      pBtn.onclick = () => sendAction("pass");
+      row.append(dBtn, pBtn);
+      bar.appendChild(row);
+      cp.appendChild(bar);
+      cp.hidden = false;
+    }
     return;
   }
 
@@ -1115,35 +1130,48 @@ function renderActionPanel(v) {
     return;
   }
 
+  const q = document.createElement("div");
+  q.className = "panel-question";
+  q.textContent = MODAL_PROMPT_TYPES.has(prompt.type) ? "Choose center screen" : "Your turn";
+  panel.appendChild(q);
+
+  // Blocking prompts render in the dimmed center-screen overlay, not in #center-prompt.
+  if (!cp || modalBlocking || MODAL_PROMPT_TYPES.has(prompt.type) || v.paused) return;
+
   const passing = prompt.type === "SELECT" && prompt.options[0] === "Pass priority";
+  const bar = document.createElement("div");
+  bar.className = "cp-bar";
   const qText = friendlyQuestion(prompt, v);
   if (qText) {
-    const q = document.createElement("div");
-    q.className = "panel-question";
-    q.textContent = qText;
-    panel.appendChild(q);
+    const lbl = document.createElement("div");
+    lbl.className = "cp-label";
+    lbl.textContent = qText;
+    bar.appendChild(lbl);
   }
 
-  const list = document.createElement("div");
-  list.className = "panel-options";
+  const row = document.createElement("div");
+  row.className = "cp-buttons";
   const count = passing && !state.browsing ? 1 : prompt.options.length;
   for (let i = 0; i < count; i++) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "opt-btn" + (passing && i === 0 ? " primary" : "");
+    btn.className = "opt-btn" + ((passing || prompt.options[i] === "Done") && i === 0 ? " primary" : "");
     const label = friendlyOption(prompt.options[i], prompt, v, i);
     btn.innerHTML = (passing && i === 0)
       ? esc(label)
       : `<span class="opt-key">${i + 1}</span><span>${esc(label)}</span>`;
     btn.addEventListener("click", () => answerPrompt(i));
-    list.appendChild(btn);
+    row.appendChild(btn);
   }
-  panel.appendChild(list);
+  bar.appendChild(row);
 
-  const foot = document.createElement("div");
-  foot.className = "panel-foot";
-  foot.innerHTML = `<span>${passing ? "Tab: choices" : "1–4: pick"}</span><span>Space: advance</span>`;
-  panel.appendChild(foot);
+  const hint = document.createElement("div");
+  hint.className = "cp-hint";
+  hint.textContent = passing ? "Space: advance · Tab: all choices" : "1–4: pick · Click cards directly";
+  bar.appendChild(hint);
+
+  cp.appendChild(bar);
+  cp.hidden = false;
 }
 
 function friendlyQuestion(prompt, v) {
@@ -1468,7 +1496,10 @@ function skipDiceRoll() {
   state.diceTimer = null;
   state.diceActive = false;
   $("dice-overlay").hidden = true;
-  if (state.view) maybeOpenRespond(state.view);
+  if (state.view) {
+    maybeOpenAbilityModal(state.view);
+    maybeOpenRespond(state.view);
+  }
 }
 
 // ---------- Center-screen Respond flow ----------
@@ -1508,6 +1539,8 @@ function maybeOpenRespond(v) {
     return;
 
   state.respondOpen = true;
+  const cp = $("center-prompt");
+  if (cp) cp.hidden = true;
   state.respondSeq = v.sequence;
   state.respondStackId = topId;
   state.respondStart = Date.now();
@@ -1577,8 +1610,20 @@ function closeRespond() {
   $("respond-overlay").hidden = true;
 }
 
-// ---------- Center-screen Choose Ability / Mode modal ----------
-const ABILITY_PROMPT_TYPES = new Set(["CHOOSE_ABILITY", "PICK_ABILITY", "CHOOSE_MODE"]);
+// ---------- Center-screen blocking decision modal ----------
+const MODAL_PROMPT_TYPES = new Set([
+  "ASK", "CHOOSE_ABILITY", "PICK_ABILITY", "CHOOSE_MODE",
+  "CHOOSE_CHOICE", "AMOUNT", "CHOOSE_PILE", "MULTI_AMOUNT",
+  "PLAY_MANA", "PLAY_X_MANA",
+]);
+
+function modalHeadingFor(prompt) {
+  if (prompt.type === "CHOOSE_MODE") return "Choose Mode";
+  if (prompt.type === "CHOOSE_ABILITY" || prompt.type === "PICK_ABILITY") return "Choose Ability";
+  if (prompt.type === "PLAY_MANA" || prompt.type === "PLAY_X_MANA") return "Pay Mana";
+  if (prompt.type === "ASK" && String(prompt.message || "").includes("ulligan")) return "Opening Hand";
+  return "Choose";
+}
 
 function findSourceCardForAbility(v, prompt) {
   if (!v || !prompt || !Array.isArray(prompt.options)) return null;
@@ -1607,7 +1652,7 @@ function maybeOpenAbilityModal(v) {
     v && v.engine && !state.diceActive &&
     $("lobby-overlay").hidden && $("menu-overlay").hidden &&
     !v.paused && v.actor === v.me &&
-    prompt && ABILITY_PROMPT_TYPES.has(prompt.type) &&
+    prompt && MODAL_PROMPT_TYPES.has(prompt.type) &&
     Array.isArray(prompt.options) && prompt.options.length > 0 &&
     state.submittedSeq !== v.sequence
   );
@@ -1619,9 +1664,10 @@ function maybeOpenAbilityModal(v) {
   state.abilityOpen = true;
   state.abilitySeq = v.sequence;
   closeRespond();
+  const cp = $("center-prompt");
+  if (cp) cp.hidden = true;
 
-  const isMode = prompt.type === "CHOOSE_MODE";
-  $("ability-heading").textContent = isMode ? "Choose Mode" : "Choose Ability";
+  $("ability-heading").textContent = modalHeadingFor(prompt);
   $("ability-subtitle").textContent = friendlyQuestion(prompt, v) || "";
 
   const src = findSourceCardForAbility(v, prompt);
@@ -1638,7 +1684,7 @@ function maybeOpenAbilityModal(v) {
   optsEl.innerHTML = "";
   const srcName = src ? stripSuffix(src.obj?.name || "").trim() : "";
   prompt.options.forEach((raw, idx) => {
-    const isCancel = raw === "Cancel";
+    const isCancel = raw === "Cancel" || raw === "Cancel payment" || raw === "Done / cancel";
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "ability-opt-btn" + (isCancel ? " cancel" : "");
@@ -1686,6 +1732,8 @@ function showMenu() {
   state.fullHistory = [];
   closeRespond();
   closeAbilityModal();
+  const cp = $("center-prompt");
+  if (cp) { cp.innerHTML = ""; cp.hidden = true; }
   $("lobby-overlay").hidden = true;
   $("table").hidden = true;
   $("settings-menu-btn").hidden = true;
@@ -2026,7 +2074,7 @@ function wireEvents() {
     if (state.abilityOpen && state.view?.prompt?.options) {
       const opts = state.view.prompt.options;
       if (e.key === "Escape") {
-        const cancelIdx = opts.lastIndexOf("Cancel");
+        const cancelIdx = opts.findLastIndex((o) => o === "Cancel" || o === "Cancel payment" || o === "Done / cancel");
         if (cancelIdx >= 0) {
           e.preventDefault();
           closeAbilityModal();
