@@ -44,7 +44,7 @@ const DEFAULT_SETTINGS = {
   motion: "natural",
   botPaceMs: 750,
   volume: 1,
-  respondSec: 5,
+  respondSec: 10,
   oppFlip: "tabletop",
 };
 
@@ -1776,7 +1776,9 @@ function maybeOpenRespond(v) {
   const tick = () => {
     if (!state.respondOpen) return;
     const totalSec = Number(state.settings.respondSec) || 0;
-    const paused = !$("settings-overlay").hidden || state.historyOpen;
+    const imgEl = wrap.querySelector("img");
+    const artLoading = Boolean(wrap.querySelector(".card.art-loading") || (imgEl && !imgEl.complete));
+    const paused = !$("settings-overlay").hidden || state.historyOpen || artLoading;
     if (paused && !state.respondPauseAt) state.respondPauseAt = Date.now();
     if (!paused && state.respondPauseAt) {
       state.respondPausedMs += Date.now() - state.respondPauseAt;
@@ -1790,7 +1792,9 @@ function maybeOpenRespond(v) {
       const fill = $("respond-timer-fill");
       fill.style.width = `${frac * 100}%`;
       fill.classList.toggle("urgent", frac < 0.3);
-      $("respond-timer-label").textContent = paused ? "Timer paused" : `${rem.toFixed(1)}s remaining`;
+      $("respond-timer-label").textContent = artLoading
+        ? "Loading card art..."
+        : (paused ? "Timer paused" : `${rem.toFixed(1)}s remaining`);
       if (!paused && rem <= 0) {
         dismissRespond(true);
       }
@@ -1888,6 +1892,11 @@ function findSourceCardForAbility(v, prompt) {
       const hit = arr.find((c) => stripSuffix(c?.name || "").trim() === name);
       if (hit) return { obj: hit, zone, owner };
     }
+  }
+  // Fallback: if a spell/ability is currently on the stack, show it as the causing card.
+  if (Array.isArray(v.stack) && v.stack.length > 0 && v.stack[0]) {
+    const top = v.stack[0];
+    return { obj: top, zone: "stack", owner: typeof top.controller === "number" ? top.controller : v.me };
   }
   return null;
 }

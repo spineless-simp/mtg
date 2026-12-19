@@ -842,8 +842,8 @@ public final class Bridge {
             srcId = e.getAbilities().get(0).getSourceId();
         }
         if (srcId == null && !game.getStack().isEmpty()
-                && (e.getQueryType() == PlayerQueryEvent.QueryType.PICK_TARGET
-                    || e.getQueryType() == PlayerQueryEvent.QueryType.CHOOSE_MODE)) {
+                && !"mulligan".equals(step) && !"priority".equals(step)
+                && !"attack".equals(step) && !"block".equals(step)) {
             var top = game.getStack().getFirstOrNull();
             if (top != null) srcId = top.getSourceId();
         }

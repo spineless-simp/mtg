@@ -1429,13 +1429,24 @@ body.opp-tabletop #opponents-row .pending-stack {
   justify-content: center;
   margin-bottom: 18px;
 }
+@keyframes card-float-glow {
+  0%, 100% {
+    transform: translateY(0px);
+    box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.78), 0 0 30px rgba(247, 205, 130, 0.28), 0 18px 40px rgba(0, 0, 0, 0.85);
+  }
+  50% {
+    transform: translateY(-6px);
+    box-shadow: 0 0 0 3px rgba(255, 224, 150, 0.95), 0 0 46px rgba(247, 205, 130, 0.48), 0 24px 48px rgba(0, 0, 0, 0.88);
+  }
+}
 .respond-card-wrap .card {
-  width: min(280px, 60vw);
+  width: min(310px, 58vw);
   height: auto;
-  max-height: 46vh;
+  max-height: 48vh;
   max-width: none;
   border-color: var(--amber);
   box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.8), 0 0 38px rgba(247, 205, 130, 0.35), 0 20px 44px rgba(0, 0, 0, 0.85);
+  animation: card-float-glow 2.8s ease-in-out infinite;
 }
 
 /* Center-screen Choose Ability / Mode overlay */
@@ -1530,13 +1541,23 @@ body.opp-tabletop #opponents-row .pending-stack {
   max-height: 38vh;
 }
 .ability-card-wrap .card {
-  width: min(240px, 50vw);
+  width: min(300px, 56vw);
   height: auto;
-  max-height: 36vh;
+  max-height: 46vh;
   max-width: none;
   border-color: var(--amber);
   box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.78), 0 0 34px rgba(247, 205, 130, 0.32), 0 18px 40px rgba(0, 0, 0, 0.85);
+  animation: card-float-glow 2.8s ease-in-out infinite;
   cursor: default;
+}
+.ability-card-wrap.hand-spread .card {
+  animation: none;
+}
+body.motion-reduced .respond-card-wrap .card,
+body.motion-reduced .ability-card-wrap .card,
+body.motion-instant .respond-card-wrap .card,
+body.motion-instant .ability-card-wrap .card {
+  animation: none;
 }
 .ability-options {
   width: 100%;
