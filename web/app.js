@@ -319,8 +319,24 @@ async function pumpArtQueue() {
   state.artBusy = false;
 }
 
+const MOUSE_LMB_SVG = '<svg class="tip-ico" viewBox="0 0 12 16" aria-hidden="true"><rect x="1" y="1" width="10" height="14" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.5 7h9M6 1.5V7" stroke="currentColor" stroke-width="1.2"/><path d="M1.5 6.8C1.5 3.6 3.2 1.6 5.8 1.6V6.8z" fill="var(--amber)"/></svg>';
+const MOUSE_RMB_SVG = '<svg class="tip-ico" viewBox="0 0 12 16" aria-hidden="true"><rect x="1" y="1" width="10" height="14" rx="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M1.5 7h9M6 1.5V7" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 6.8C10.5 3.6 8.8 1.6 6.2 1.6V6.8z" fill="var(--amber)"/></svg>';
+
+function cardPrimaryAction(obj, zone, legalIdx) {
+  if (legalIdx < 0) return "";
+  if (zone === "hand") return "Play";
+  if (zone === "command") return "Cast";
+  if (zone === "board") {
+    if (declaringAttackers()) return "Attack";
+    if (declaringBlockers()) return "Block";
+    if (String(obj?.type || "").includes("Land")) return "Tap";
+    return "Use";
+  }
+  return "Pick";
+}
+
 // ---------- Card element factory ----------
-function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx = -1, attacking = false, stackOrder = -1 } = {}) {
+function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx = -1, attacking = false, stackOrder = -1, showTip = true } = {}) {
   const el = document.createElement("div");
   el.className = "card";
   if (hidden) {
@@ -369,6 +385,14 @@ function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx =
     c.className = "card-counters";
     c.textContent = ctext;
     el.appendChild(c);
+  }
+  if (showTip) {
+    const tip = document.createElement("div");
+    tip.className = "card-hover-tip";
+    const act = cardPrimaryAction(obj, zone, legalIdx);
+    tip.innerHTML = (act ? `<span class="tip-item">${MOUSE_LMB_SVG}<span>${act}</span></span>` : "")
+      + `<span class="tip-item">${MOUSE_RMB_SVG}<span>View</span></span>`;
+    el.appendChild(tip);
   }
 
   el.addEventListener("contextmenu", (e) => {
@@ -1294,7 +1318,9 @@ function wireBoardCard(el, obj, who, legalIdx) {
 function openInspect(obj, owner, zone) {
   const wrap = $("inspect-card-wrap");
   wrap.innerHTML = "";
-  wrap.appendChild(makeCardEl(obj, { zone, owner }));
+  const cardEl = makeCardEl(obj, { zone, owner, showTip: false });
+  cardEl.classList.remove("tapped", "sick", "attacking");
+  wrap.appendChild(cardEl);
   const name = state.view?.seats?.[owner]?.name || "Table";
   const zname = zone === "discard" ? "Graveyard" : zone === "stack" ? "Pending" : zone;
   $("inspect-meta").textContent = `${name} · ${zname}${obj.pt ? ` · ${obj.pt}` : ""}`;
@@ -1472,6 +1498,11 @@ function maybeOpenRespond(v) {
     return;
   }
   const top = stack[0];
+  // Never prompt a player to respond to their own spell/ability on the stack.
+  if (typeof top.controller === "number" && top.controller === v.me) {
+    closeRespond();
+    return;
+  }
   const topId = String(top.id || "");
   if (state.respondOpen && v.sequence === state.respondSeq && topId === state.respondStackId)
     return;
@@ -1491,7 +1522,7 @@ function maybeOpenRespond(v) {
 
   const wrap = $("respond-card-wrap");
   wrap.innerHTML = "";
-  wrap.appendChild(makeCardEl(top, { zone: "stack", owner: ctrl >= 0 ? ctrl : 0 }));
+  wrap.appendChild(makeCardEl(top, { zone: "stack", owner: ctrl >= 0 ? ctrl : 0, showTip: false }));
 
   const secs = Number(state.settings.respondSec) || 0;
   $("respond-timer-wrap").hidden = secs <= 0;
@@ -1597,7 +1628,7 @@ function maybeOpenAbilityModal(v) {
   const cardWrap = $("ability-card-wrap");
   cardWrap.innerHTML = "";
   if (src) {
-    cardWrap.appendChild(makeCardEl(src.obj, { zone: src.zone, owner: src.owner }));
+    cardWrap.appendChild(makeCardEl(src.obj, { zone: src.zone, owner: src.owner, showTip: false }));
     cardWrap.hidden = false;
   } else {
     cardWrap.hidden = true;
