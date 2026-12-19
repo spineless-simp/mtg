@@ -64,6 +64,14 @@ STARTER_DECKS = (
     ("FirstFlight", "First Flight", "WU"),
     ("GraveDanger", "Grave Danger", "UB"),
     ("TokenTriumph", "Token Triumph", "GW"),
+    ("ChaosIncarnate", "Chaos Incarnate", "BR"),
+    ("ElvenEmpire", "Elven Empire", "BG"),
+    ("PhantomPremonition", "Phantom Premonition", "WU"),
+    ("PrismariPerformance", "Prismari Performance", "UR"),
+    ("QuantumQuandrix", "Quantum Quandrix", "GU"),
+    ("WitherbloomWitchcraft", "Witherbloom Witchcraft", "BG"),
+    ("LoreholdLegacies", "Lorehold Legacies", "WR"),
+    ("CovenCounters", "Coven Counters", "GW"),
 )
 
 
@@ -75,13 +83,11 @@ def load_starter_records(starter_path):
     for stem, fallback_name, colors in STARTER_DECKS:
         jpath = root / f"{stem}.json"
         if not jpath.is_file():
-            records = []
-            break
+            continue
         try:
             data = json.loads(jpath.read_text())["data"]
         except (OSError, ValueError, KeyError):
-            records = []
-            break
+            continue
         commander = data["commander"][0]["name"]
         lines = []
         cards = []
@@ -95,8 +101,7 @@ def load_starter_records(starter_path):
                     type=c.get("type", ""), manaCost=c.get("manaCost", ""),
                 ))
         if len(lines) != 100:
-            records = []
-            break
+            continue
         records.append(dict(
             id=f"scd:{stem}",
             name=data.get("name") or fallback_name,
@@ -332,14 +337,16 @@ def bootstrap_dependencies(starter_path, no_bootstrap=False):
         )
         if res.returncode != 0:
             print("WARNING: Automatic XMage bootstrap failed; Free Play remains available.", flush=True)
-    if starter_path and starter_path.expanduser().resolve() == DEFAULT_STARTER.resolve() and not starter_path.is_file():
-        print(f"Starter Commander decks missing at {starter_path}; bootstrapping...", flush=True)
-        res = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "ux/precons.py"), "--decks-only"],
-            check=False,
-        )
-        if res.returncode != 0:
-            print("WARNING: Automatic Starter Commander deck bootstrap failed.", flush=True)
+    if starter_path and starter_path.expanduser().resolve() == DEFAULT_STARTER.resolve():
+        missing_json = any(not (starter_path.parent / f"{stem}.json").is_file() for stem, _, _ in STARTER_DECKS)
+        if not starter_path.is_file() or missing_json:
+            print(f"Commander decks cache incomplete at {starter_path.parent}; bootstrapping...", flush=True)
+            res = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "ux/precons.py"), "--decks-only"],
+                check=False,
+            )
+            if res.returncode != 0:
+                print("WARNING: Automatic Starter Commander deck bootstrap failed.", flush=True)
 
 
 def main():

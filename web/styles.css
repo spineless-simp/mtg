@@ -1710,6 +1710,9 @@ body.motion-instant .ability-card-wrap .card {
   grid-template-columns: repeat(2, 1fr);
   gap: 8px;
   margin-top: 6px;
+  max-height: 224px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 .deck-card {
   display: flex;

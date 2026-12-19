@@ -16,6 +16,31 @@ public final class Setup {
     static boolean tabletop;
     static final boolean starter = Boolean.getBoolean("hearth.starter");
 
+    static boolean cardDbScanned;
+
+    static Card resolveCard(UUID owner, List<mage.cards.ExpansionSet.SetCardInfo> scdSet, String name)
+            throws ReflectiveOperationException {
+        var info = scdSet.stream().filter(c -> c.getName().equals(name)).findFirst().orElse(null);
+        if (info != null) {
+            return (Card)info.getCardClass().getConstructor(UUID.class, CardSetInfo.class)
+                .newInstance(owner,new CardSetInfo(name,"SCD",info.getCardNumber(),info.getRarity()));
+        }
+        if (!cardDbScanned) {
+            mage.cards.repository.CardScanner.scan();
+            cardDbScanned = true;
+        }
+        var repoInfo = mage.cards.repository.CardRepository.instance.findCard(name);
+        if (repoInfo == null) {
+            throw new IllegalArgumentException("Missing card in XMage: " + name);
+        }
+        var card = repoInfo.createCard();
+        if (card == null) {
+            throw new IllegalArgumentException("Cannot instantiate card: " + name);
+        }
+        card.setOwnerId(owner);
+        return card;
+    }
+
     static Deck starterDeck(UUID owner, int seat) {
         Deck d = new Deck();
         var set = mage.sets.StarterCommanderDecks.getInstance().getSetCardInfo();
@@ -23,15 +48,12 @@ public final class Setup {
             var names = java.nio.file.Files.readAllLines(java.nio.file.Path.of("decks.txt"));
             for (int i = 0; i < 100; ++i) {
                 String name = names.get(100 * seat + i);
-                var info = set.stream().filter(c -> c.getName().equals(name)).findFirst()
-                    .orElseThrow(() -> new IllegalArgumentException("Missing SCD card: " + name));
-                var card = (Card)info.getCardClass().getConstructor(UUID.class, CardSetInfo.class)
-                    .newInstance(owner,new CardSetInfo(name,"SCD",info.getCardNumber(),info.getRarity()));
+                var card = resolveCard(owner, set, name);
                 if (i == 0) d.getSideboard().add(card);
                 else d.getCards().add(card);
             }
         } catch (ReflectiveOperationException | java.io.IOException ex) {
-            throw new IllegalStateException("Cannot build Starter Commander deck",ex);
+            throw new IllegalStateException("Cannot build Commander deck",ex);
         }
         return d;
     }

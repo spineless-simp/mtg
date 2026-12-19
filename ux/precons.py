@@ -9,6 +9,16 @@ from faces import save, fetch
 
 ROOT = Path.home()/'.cache/hearth/scd'
 DECKS = ('DraconicDestruction', 'FirstFlight', 'GraveDanger', 'TokenTriumph')
+EXTRA_DECKS = (
+    ('ChaosIncarnate', 'ChaosIncarnate_SCD'),
+    ('ElvenEmpire', 'ElvenEmpire_KHC'),
+    ('PhantomPremonition', 'PhantomPremonition_KHC'),
+    ('PrismariPerformance', 'PrismariPerformance_C21'),
+    ('QuantumQuandrix', 'QuantumQuandrix_C21'),
+    ('WitherbloomWitchcraft', 'WitherbloomWitchcraft_C21'),
+    ('LoreholdLegacies', 'LoreholdLegacies_C21'),
+    ('CovenCounters', 'CovenCounters_MIC'),
+)
 HEADERS = {'User-Agent': 'Hearth/0.2 (+https://github.com/spineless-simp/mtg)', 'Accept': 'application/json'}
 
 def cache(decks_only=False):
@@ -36,8 +46,18 @@ def cache(decks_only=False):
     save(ROOT/'decks.txt', ('\n'.join(lists)+'\n').encode())
     names = {n:i for i,n in enumerate(cards,1)}
     save(ROOT/'names.json',json.dumps(names).encode())
+    for stem, file_name in EXTRA_DECKS:
+        path = ROOT/(stem+'.json')
+        if not path.exists():
+            url = f'https://mtgjson.com/api/v5/decks/{file_name}.json'
+            try:
+                req = urllib.request.Request(url, headers=HEADERS)
+                with urllib.request.urlopen(req, timeout=25) as response:
+                    save(path, response.read())
+            except OSError as error:
+                print('Extra deck skipped:', stem, error, flush=True)
     if decks_only:
-        print('Starter Commander decks cached:', len(lists), 'cards,', len(cards), 'unique names')
+        print('Starter Commander decks cached:', len(lists), 'cards,', len(cards), 'unique names,', len(EXTRA_DECKS), 'extra decks')
         return
     assets = []
     for name,c in cards.items():

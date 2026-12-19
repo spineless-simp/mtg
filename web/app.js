@@ -1259,6 +1259,7 @@ function renderActionPanel(v) {
   }
 
   const waitLabel = (who) => {
+    if (v.actor === v.me) return "Resolving";
     const top = (v.stack || [])[0];
     if (top) return `Waiting for ${who} to respond to ${stripSuffix(top.name || "spell")}`;
     return `Waiting for ${who} · ${phase}`;

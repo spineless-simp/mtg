@@ -304,6 +304,8 @@ class HostServerTest(unittest.TestCase):
             missing_lib.mkdir(parents=True, exist_ok=True)
             (missing_lib / "mage-1.4.63.jar").write_bytes(b"ok")
             missing_starter.write_text("Forest\n")
+            for stem, _, _ in host_server.STARTER_DECKS:
+                (missing_starter.parent / f"{stem}.json").write_text("{}")
             host_server.bootstrap_dependencies(missing_starter, no_bootstrap=False)
             self.assertEqual(calls, [])
 
