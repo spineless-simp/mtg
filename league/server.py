@@ -168,20 +168,33 @@ def build_lobby_info(state):
         now = time.monotonic()
         roster = []
         choices = state.get('deckChoices', {}) if isinstance(state.get('deckChoices'), dict) else {}
+        ready_map = state.get('readyMap', {}) if isinstance(state.get('readyMap'), dict) else {}
         for idx in range(expected):
             if idx < len(names):
                 nm = names[idx]
                 present = (nm not in missing) and (now - seen.get(nm, 0.0) < PRESENCE_TIMEOUT)
-                roster.append(dict(seat=idx, name=nm, present=present,
-                                   original=bool(state.get('locked')), deck=choices.get(nm, '')))
+                roster.append(dict(seat=idx, name=nm, present=present, isBot=False,
+                                   original=bool(state.get('locked')),
+                                   deck=choices.get(nm, ''), ready=bool(ready_map.get(nm))))
             else:
-                roster.append(dict(seat=idx, name='', present=False, original=False, deck=''))
+                roster.append(dict(seat=idx, name='', present=False, isBot=False,
+                                   original=False, deck='', ready=False))
+        # Include bot seats as auto-readied with random decks when capacity > expectedHumans.
+        if state.get('menuMode') in ('starter', 'training'):
+            cap = state.get('capacity', expected)
+            for idx in range(expected, cap):
+                roster.append(dict(seat=idx, name=f'Bot {idx + 1}', present=True, isBot=True,
+                                   original=False, deck='random', ready=True))
     is_resume = bool(state.get('hasStarted')) or bool(
         'engine' in state and state['engine'].get('hashes')
     )
     need_decks = (state.get('menuMode') == 'starter') and ('engine' not in state)
     all_decks_selected = (not need_decks) or (
         len(names) >= expected and all(bool(choices.get(nm)) for nm in names)
+    )
+    need_ready = bool(state.get('useLobby')) and ('engine' not in state)
+    all_ready = (not need_ready) or (
+        len(names) >= expected and all(bool(ready_map.get(nm)) for nm in names)
     )
     return dict(
         invite=state['invite'],
@@ -192,7 +205,9 @@ def build_lobby_info(state):
         inLobby=bool(state.get('inLobby')),
         allPresent=(not state.get('waitingForJoin')) and (not state.get('missingPlayers')),
         allDecksSelected=all_decks_selected,
+        allReady=all_ready,
         deckChoices=choices,
+        readyMap=ready_map,
         menuMode=state.get('menuMode', ''),
         isResume=is_resume,
         host=names[0] if names else '',
@@ -644,7 +659,7 @@ def dispatch(db, q):
             s['expectedHumans'] = expected_humans or cap
             s['menuMode'] = menu_mode or 'manual'
             s['autoPaused'] = False
-            if bool(q.get('useLobby')) and s['expectedHumans'] > 1:
+            if bool(q.get('useLobby')) and (s['expectedHumans'] > 1 or s['menuMode'] == 'starter'):
                 s['useLobby'] = True
                 s['inLobby'] = True
                 s['paused'] = True
@@ -718,6 +733,15 @@ def dispatch(db, q):
         check('engine' not in s, 'Game already started')
         deck_id = string(q, 'deckId', 96)
         s.setdefault('deckChoices', {})[name] = deck_id
+        s.setdefault('readyMap', {})[name] = False
+    elif op == 'ready':
+        fields(q, 'v op token room ready')
+        check('engine' not in s, 'Game already started')
+        want = q.get('ready')
+        check(type(want) is bool, 'Invalid ready state')
+        if want and s.get('menuMode') == 'starter':
+            check(bool((s.get('deckChoices') or {}).get(name)), 'Select a deck before readying up')
+        s.setdefault('readyMap', {})[name] = want
     elif op == 'start_lobby':
         fields(q, 'v op token room')
         check(s.get('requirePresence'), 'Lobby not enabled')
@@ -731,6 +755,9 @@ def dispatch(db, q):
             choices = s.get('deckChoices', {})
             missing_decks = [p['name'] for p in s['seats'] if not choices.get(p['name'])]
             check(not missing_decks, 'Waiting for deck selection: ' + ', '.join(missing_decks))
+            ready_map = s.get('readyMap', {})
+            not_ready = [p['name'] for p in s['seats'] if not ready_map.get(p['name'])]
+            check(not not_ready, 'Waiting for players to ready up: ' + ', '.join(not_ready))
         s['inLobby'] = False
         s['hasStarted'] = True
         s['locked'] = True

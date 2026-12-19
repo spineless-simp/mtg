@@ -88,7 +88,10 @@ def load_starter_records(starter_path):
             data = json.loads(jpath.read_text())["data"]
         except (OSError, ValueError, KeyError):
             continue
-        commander = data["commander"][0]["name"]
+        cmd_obj = data["commander"][0]
+        commander = cmd_obj["name"]
+        flavor = (cmd_obj.get("flavorText") or "").strip()
+        cmd_text = (cmd_obj.get("text") or "").strip()
         lines = []
         cards = []
         for zone, label in (("commander", "Commander"), ("mainBoard", "Main")):
@@ -106,6 +109,8 @@ def load_starter_records(starter_path):
             id=f"scd:{stem}",
             name=data.get("name") or fallback_name,
             commander=commander,
+            flavorText=flavor,
+            commanderText=cmd_text,
             colors=colors,
             cardCount=100,
             format="commander",
@@ -147,7 +152,7 @@ def list_decks(folder, starter_path):
     starter_records = load_starter_records(starter_path)
     if starter_records:
         for rec in starter_records:
-            decks.append({k: rec[k] for k in ("id", "name", "commander", "colors", "cardCount", "format", "source")})
+            decks.append({k: rec[k] for k in ("id", "name", "commander", "flavorText", "commanderText", "colors", "cardCount", "format", "source") if k in rec})
     elif starter_path and starter_path.is_file():
         decks.append(dict(id="starter", name="Starter Commander 2022",
                           format="commander", source="server"))
@@ -168,7 +173,7 @@ def list_decks(folder, starter_path):
 def preview_deck(starter_path, deck_id):
     for rec in load_starter_records(starter_path):
         if rec["id"] == deck_id:
-            return {k: rec[k] for k in ("id", "name", "commander", "colors", "cardCount", "format", "cards")}
+            return {k: rec[k] for k in ("id", "name", "commander", "flavorText", "commanderText", "colors", "cardCount", "format", "cards") if k in rec}
     return None
 
 

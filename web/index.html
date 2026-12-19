@@ -138,13 +138,9 @@
             </div>
           </div>
           <p id="composition-note" class="muted-note">1 human + 3 bots</p>
-          <div id="create-deck-group" class="choice-group">
-            <span class="choice-label">Your Deck</span>
-            <div id="create-deck-list" class="deck-picker-grid"></div>
-          </div>
           <p id="server-decks-note" class="muted-note"></p>
           <div class="btn-row">
-            <button id="create-game-btn" type="button" class="primary-btn wide">Create &amp; Enter Table</button>
+            <button id="create-game-btn" type="button" class="primary-btn wide">Create &amp; Enter Lobby</button>
           </div>
         </div>
 
@@ -188,8 +184,11 @@
       <h2 id="lobby-title">Game Lobby</h2>
       <div id="lobby-roster" class="roster-list"></div>
       <div id="lobby-deck-section" class="lobby-deck-section" hidden>
-        <span class="choice-label">Choose Your Deck</span>
-        <div id="lobby-deck-list" class="deck-picker-grid"></div>
+        <div class="lobby-deck-head">
+          <span class="choice-label">Choose Your Deck</span>
+          <span class="muted-note">Click a box to pick · Click the card stack beside it to preview all 100 cards</span>
+        </div>
+        <div id="lobby-deck-list" class="deck-shelf"></div>
       </div>
       <p id="lobby-status" class="lobby-status"></p>
       <div class="invite-box">
@@ -200,6 +199,7 @@
       <p id="lobby-note" class="muted-note"></p>
       <p id="lobby-error" class="menu-msg error"></p>
       <div class="btn-row">
+        <button id="lobby-ready-btn" type="button" class="secondary-btn" hidden>Ready Up</button>
         <button id="lobby-start-btn" type="button" class="primary-btn">Waiting...</button>
         <button id="lobby-delete-btn" type="button" class="danger-btn" hidden>Delete Game</button>
         <button id="lobby-leave-btn" type="button" class="secondary-btn">Main Menu</button>

@@ -160,6 +160,23 @@ class HostServerTest(unittest.TestCase):
 
             picked = self.post(dict(v=2, op="select_deck", token=t2, room=room, deckId="scd:GraveDanger"))
             self.assertTrue(picked["allDecksSelected"])
+            self.assertFalse(picked["allReady"])
+            # Bot seats appear as auto-readied with random decks.
+            bots = [r for r in picked["roster"] if r.get("isBot")]
+            self.assertEqual(len(bots), 2)
+            self.assertTrue(all(b["ready"] and b["deck"] == "random" for b in bots))
+
+            # Cannot start until both humans ready up.
+            not_ready = self.post(dict(v=2, op="start_lobby", token=t1, room=room))
+            self.assertIn("Waiting for players to ready up", not_ready.get("error", ""))
+            self.post(dict(v=2, op="ready", token=t1, room=room, ready=True))
+            r2 = self.post(dict(v=2, op="ready", token=t2, room=room, ready=True))
+            self.assertTrue(r2["allReady"])
+
+            # Changing deck clears that player's ready state.
+            changed = self.post(dict(v=2, op="select_deck", token=t2, room=room, deckId="scd:GraveDanger"))
+            self.assertFalse(changed["allReady"])
+            self.post(dict(v=2, op="ready", token=t2, room=room, ready=True))
 
             # Match decks: seat 0 = HostP's choice, seat 1 = GuestP's choice, seats 2..3 = random bots (400 lines).
             lines = host_server.build_match_starter_lines(self.folder, room, 4, 2, starter_txt)
