@@ -307,12 +307,14 @@ class Provider:
             # metadata separate from the existing saved-decision hash format.
             seat_links=envelope.pop('seatLinks')
             blocks=envelope.pop('blocks')
+            prompt_meta=envelope.pop('promptMeta', None)
             d=envelope.pop('decision',{})
             current=digest(envelope)
             for v in views:
                 if 'prompt' in v:
                     q=v['prompt']
                     if blocks:q['blocks']=blocks
+                    if isinstance(prompt_meta, dict) and prompt_meta:q['meta']=prompt_meta
                     q['targetSeats']=[seat_links.index(link) if link in seat_links else -1 for link in q['links']]
             d=priority.normalize(views,d)
             if position<len(prior['hashes']) and current!=prior['hashes'][position]:

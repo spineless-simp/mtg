@@ -527,6 +527,10 @@ public final class Bridge {
         return -1;
     }
     static void emit(int actor, Map<String,Object> prompt, String result, Map<String,Object> decisionMeta) {
+        emit(actor, prompt, result, decisionMeta, Map.of());
+    }
+    static void emit(int actor, Map<String,Object> prompt, String result, Map<String,Object> decisionMeta,
+            Map<String,Object> promptMeta) {
         List<Map<String,Object>> views=new ArrayList<>();
         for(int i=0;i<humans;i++){
             var v=Project.seat(game,players,i);
@@ -555,6 +559,7 @@ public final class Bridge {
             envelope.put("blocks",blocks);
             envelope.put("seatLinks",Arrays.stream(players).map(p->p.getId().toString()).toList());
             envelope.put("decision",decisionMeta);
+            if(promptMeta!=null && !promptMeta.isEmpty())envelope.put("promptMeta",promptMeta);
             wire.println(json.toJson(envelope));
         } else {
             wire.println(json.toJson(views));
@@ -761,7 +766,8 @@ public final class Bridge {
         prompt.put("links",list.stream().map(a->a.value() instanceof UUID id?id.toString():"").toList());
         sequence++;
         final boolean trackTap = isPriority;
-        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey,autoMana,canRespond));
+        var promptMeta = buildPromptMeta(e, p, msg, list, isPriority);
+        emit(actor,prompt,"",decision(isPriority,quiet,kinds,optionsKey,autoMana,canRespond),promptMeta);
         // XMage opens its answer monitor only after the event callback returns.
         Thread.ofPlatform().daemon().start(()->{
             try{
@@ -791,6 +797,72 @@ public final class Bridge {
                 else if(value instanceof ManaType m)p.setResponseManaType(p.getId(),m);
             }catch(Throwable failure){System.exit(3);}
         });
+    }
+    static Map<String,Object> buildPromptMeta(PlayerQueryEvent e, Player p, String msg,
+            List<Answer> list, boolean isPriority) {
+        var meta = new LinkedHashMap<String,Object>();
+        String low = msg == null ? "" : msg.toLowerCase();
+        String step = switch (e.getQueryType()) {
+            case ASK -> low.contains("ulligan") ? "mulligan" : "ask";
+            case SELECT -> low.contains("select attackers") ? "attack"
+                    : low.contains("select blockers") ? "block"
+                    : isPriority ? "priority" : "select";
+            case PLAY_MANA, PLAY_X_MANA -> "pay_mana";
+            case PICK_TARGET -> "pick_target";
+            case CHOOSE_ABILITY, PICK_ABILITY -> "choose_ability";
+            case CHOOSE_MODE -> "choose_mode";
+            case CHOOSE_CHOICE -> "choose_choice";
+            case AMOUNT, MULTI_AMOUNT -> "choose_amount";
+            case CHOOSE_PILE -> "choose_pile";
+            default -> "other";
+        };
+        meta.put("step", step);
+        UUID srcId = null;
+        String srcName = "";
+        if (p instanceof SeatPlayer sp) {
+            if ((e.getQueryType() == PlayerQueryEvent.QueryType.PLAY_MANA
+                    || e.getQueryType() == PlayerQueryEvent.QueryType.PLAY_X_MANA)
+                    && sp.pendingSpell != null) {
+                srcId = sp.pendingSpell.getSourceId();
+                if (sp.pendingCost != null && sp.pendingCost.getUnpaid() != null) {
+                    meta.put("unpaidMana", clean(sp.pendingCost.getUnpaid().getText()));
+                }
+            } else if (e.getQueryType() == PlayerQueryEvent.QueryType.PICK_TARGET) {
+                if (sp.pendingTargetAbility != null) srcId = sp.pendingTargetAbility.getSourceId();
+                if (sp.pendingTarget != null) {
+                    meta.put("targetMin", sp.pendingTarget.getMinNumberOfTargets());
+                    meta.put("targetMax", sp.pendingTarget.getMaxNumberOfTargets());
+                }
+                meta.put("targetRequired", e.isRequired());
+            }
+        }
+        if (srcId == null && (e.getQueryType() == PlayerQueryEvent.QueryType.CHOOSE_ABILITY
+                || e.getQueryType() == PlayerQueryEvent.QueryType.PICK_ABILITY)
+                && e.getAbilities() != null && !e.getAbilities().isEmpty()) {
+            srcId = e.getAbilities().get(0).getSourceId();
+        }
+        if (srcId == null && !game.getStack().isEmpty()
+                && (e.getQueryType() == PlayerQueryEvent.QueryType.PICK_TARGET
+                    || e.getQueryType() == PlayerQueryEvent.QueryType.CHOOSE_MODE)) {
+            var top = game.getStack().getFirstOrNull();
+            if (top != null) srcId = top.getSourceId();
+        }
+        if (srcId != null) {
+            var perm = game.getBattlefield().getPermanent(srcId);
+            boolean hiddenFaceDown = perm != null && perm.isFaceDown(game);
+            if (!hiddenFaceDown) {
+                srcName = label(srcId);
+                if (!"Object".equals(srcName) && !"Face-down card".equals(srcName)) {
+                    meta.put("sourceId", srcId.toString());
+                    meta.put("sourceName", srcName);
+                }
+            }
+        }
+        boolean canCancel = list.stream().anyMatch(a ->
+                "Cancel".equals(a.text()) || "Cancel payment".equals(a.text())
+                || "Done / cancel".equals(a.text()));
+        meta.put("canCancel", canCancel);
+        return meta;
     }
     static void amounts(PlayerQueryEvent e,int i,List<Integer> values,List<Answer> out,int total){
         if(out.size()>500)throw new IllegalStateException("Assignment too large");

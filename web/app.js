@@ -1088,6 +1088,11 @@ function renderActionPanel(v) {
   const cp = $("center-prompt");
   panel.innerHTML = "";
   if (cp) { cp.innerHTML = ""; cp.hidden = true; }
+  $("table")?.classList.remove("picking-target");
+  document.querySelectorAll(".seat-header.targetable-seat").forEach((hdr) => {
+    hdr.classList.remove("targetable-seat");
+    hdr.onclick = null;
+  });
 
   const phase = PHASE_NAMES[v.phase] || v.phase || "Free play";
   const phEl = document.createElement("div");
@@ -1159,9 +1164,36 @@ function renderActionPanel(v) {
   if (!cp || modalBlocking || MODAL_PROMPT_TYPES.has(prompt.type) || v.paused) return;
 
   const passing = prompt.type === "SELECT" && prompt.options[0] === "Pass priority";
+  const isTargeting = Boolean(
+    v.engine && v.actor === v.me && prompt &&
+    (prompt.type === "PICK_TARGET" || prompt.meta?.step === "pick_target")
+  );
+  $("table").classList.toggle("picking-target", isTargeting);
+  const seatTargets = new Map();
+  if (isTargeting && Array.isArray(prompt.targetSeats)) {
+    prompt.targetSeats.forEach((seatIdx, optIdx) => {
+      if (typeof seatIdx === "number" && seatIdx >= 0 && !seatTargets.has(seatIdx)) {
+        seatTargets.set(seatIdx, optIdx);
+      }
+    });
+  }
+  document.querySelectorAll(".seat-header").forEach((hdr) => {
+    hdr.classList.remove("targetable-seat");
+    hdr.onclick = null;
+  });
+  seatTargets.forEach((optIdx, seatIdx) => {
+    const hdr = seatIdx === v.me
+      ? $("local-header")
+      : document.querySelector(`[data-seat="${seatIdx}"] .seat-header`);
+    if (hdr) {
+      hdr.classList.add("targetable-seat");
+      hdr.onclick = () => answerPrompt(optIdx);
+    }
+  });
+
   const bar = document.createElement("div");
   bar.className = "cp-bar";
-  const qText = friendlyQuestion(prompt, v);
+  const qText = promptSubtitleFor(prompt, v);
   if (qText) {
     const lbl = document.createElement("div");
     lbl.className = "cp-label";
@@ -1651,30 +1683,63 @@ const MODAL_PROMPT_TYPES = new Set([
 ]);
 
 function modalHeadingFor(prompt) {
-  if (prompt.type === "CHOOSE_MODE") return "Choose Mode";
-  if (prompt.type === "CHOOSE_ABILITY" || prompt.type === "PICK_ABILITY") return "Choose Ability";
-  if (prompt.type === "PLAY_MANA" || prompt.type === "PLAY_X_MANA") return "Pay Mana";
-  if (prompt.type === "ASK" && String(prompt.message || "").includes("ulligan")) return "Opening Hand";
+  const step = prompt.meta?.step || "";
+  if (step === "choose_mode" || prompt.type === "CHOOSE_MODE") return "Choose Mode";
+  if (step === "choose_ability" || prompt.type === "CHOOSE_ABILITY" || prompt.type === "PICK_ABILITY") return "Choose Ability";
+  if (step === "pay_mana" || prompt.type === "PLAY_MANA" || prompt.type === "PLAY_X_MANA") return "Pay Mana";
+  if (step === "mulligan" || (prompt.type === "ASK" && String(prompt.message || "").includes("ulligan"))) return "Opening Hand";
+  if (step === "pick_target" || prompt.type === "PICK_TARGET") return "Choose Target";
   return "Choose";
 }
 
+function promptSubtitleFor(prompt, v) {
+  const meta = prompt?.meta || {};
+  const srcName = meta.sourceName ? stripSuffix(meta.sourceName).trim() : "";
+  if (meta.step === "pay_mana") {
+    const unpaid = meta.unpaidMana ? ` · ${meta.unpaidMana} left` : "";
+    return srcName ? `Paying for ${srcName}${unpaid}` : (unpaid ? `Remaining${unpaid}` : friendlyQuestion(prompt, v));
+  }
+  if (meta.step === "pick_target") {
+    const min = Number(meta.targetMin) || 0;
+    const max = Number(meta.targetMax) || 0;
+    const countTxt = max > 1 ? `Pick up to ${max} targets` : (min === 0 && !meta.targetRequired ? "Optional target" : "Pick 1 target");
+    return srcName ? `${srcName} · ${countTxt}` : `${countTxt} · ${friendlyQuestion(prompt, v)}`.trim();
+  }
+  if ((meta.step === "choose_ability" || meta.step === "choose_mode") && srcName) {
+    return srcName;
+  }
+  return friendlyQuestion(prompt, v) || "";
+}
+
 function findSourceCardForAbility(v, prompt) {
-  if (!v || !prompt || !Array.isArray(prompt.options)) return null;
-  const firstOpt = prompt.options.find((o) => o && o !== "Cancel" && o.includes(" · "));
-  const name = firstOpt ? stripSuffix(firstOpt).trim() : "";
-  if (!name) return null;
-  const mySeat = v.seats?.[v.me] || {};
-  const pools = [
-    [mySeat.board, "board", v.me],
-    [mySeat.command, "command", v.me],
-    [v.hand, "hand", v.me],
-    [v.stack, "stack", v.me],
-    [mySeat.discard, "discard", v.me],
-  ];
-  for (const [arr, zone, owner] of pools) {
-    if (!Array.isArray(arr)) continue;
-    const hit = arr.find((c) => stripSuffix(c?.name || "").trim() === name);
-    if (hit) return { obj: hit, zone, owner };
+  if (!v || !prompt) return null;
+  const meta = prompt.meta || {};
+  const srcId = meta.sourceId || "";
+  const firstOpt = Array.isArray(prompt.options)
+    ? prompt.options.find((o) => o && o !== "Cancel" && o.includes(" · "))
+    : "";
+  const name = (meta.sourceName ? stripSuffix(meta.sourceName) : (firstOpt ? stripSuffix(firstOpt) : "")).trim();
+  const pools = [];
+  (v.seats || []).forEach((s, idx) => {
+    pools.push([s.board, "board", idx]);
+    pools.push([s.command, "command", idx]);
+    pools.push([s.discard, "discard", idx]);
+  });
+  pools.push([v.hand, "hand", v.me]);
+  pools.push([v.stack, "stack", v.me]);
+  if (srcId) {
+    for (const [arr, zone, owner] of pools) {
+      if (!Array.isArray(arr)) continue;
+      const hit = arr.find((c) => c && String(c.id || "") === srcId);
+      if (hit) return { obj: hit, zone, owner };
+    }
+  }
+  if (name) {
+    for (const [arr, zone, owner] of pools) {
+      if (!Array.isArray(arr)) continue;
+      const hit = arr.find((c) => stripSuffix(c?.name || "").trim() === name);
+      if (hit) return { obj: hit, zone, owner };
+    }
   }
   return null;
 }
@@ -1701,7 +1766,7 @@ function maybeOpenAbilityModal(v) {
   if (cp) cp.hidden = true;
 
   $("ability-heading").textContent = modalHeadingFor(prompt);
-  $("ability-subtitle").textContent = friendlyQuestion(prompt, v) || "";
+  $("ability-subtitle").textContent = promptSubtitleFor(prompt, v);
 
   const src = findSourceCardForAbility(v, prompt);
   const cardWrap = $("ability-card-wrap");
