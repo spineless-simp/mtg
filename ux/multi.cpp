@@ -500,9 +500,7 @@ struct Room {
     return u;
   }
   bool typingInMenu() const {
-    return menuOpen && !settingsOpen &&
-           (menuTab == 1 ||
-            (menuTab == 3 && (addingConnection || savedServers.empty())));
+    return menuOpen && !settingsOpen && (menuTab == 1 || menuTab == 3);
   }
   static string readPasteText() {
     string out;
@@ -1827,10 +1825,8 @@ struct Room {
                                     : "No local server attached",
                net.hasLocalServer());
       modeCard(box.cx() + 20, 16, "Play Online",
-               "Join a hosted Hearth server",
-               savedServers.empty() ? "No saved servers yet"
-                                    : to_string(savedServers.size()) +
-                                          " saved connection(s)",
+               "Sign in & play with friends",
+               "warehouse.tail143142.ts.net",
                true);
     } else {
       const vector<string> tabs = {
@@ -1964,97 +1960,49 @@ struct Room {
         }
       }
     } else {
-      // Play Online: saved connections list OR new connection / sign-in form
-      const bool showForm = addingConnection || savedServers.empty();
-      if (!showForm) {
-        title("Saved Connections", box.x + 150, box.y + 194, 19, 240, amber,
+      // Direct Sign In / Register for the game server (pre-filled with default Funnel URL).
+      title("Sign In to Hearth Online", box.cx(), box.y + 190, 19,
+            520, amber, false);
+      auto fieldRow = [&](int idx, float ry, const string &label,
+                          const string &val, const string &placeholder,
+                          bool secret) {
+        title(label, box.x + 132, ry, 15, 160, paper, false);
+        Rect r{box.x + 226, ry - 18, box.w - 280, 36};
+        menuButtons.push_back({r, 10, idx, ""});
+        bool active = (remoteField == idx);
+        line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
+             active ? 1.f : .5f);
+        line(r.cx(), r.cy(), r.w, r.h, 0x0c0b09, .98f);
+        string shown = val.empty()
+                           ? placeholder
+                           : (secret ? string(val.size(), '*') : val);
+        title(shown, r.cx(), r.cy(), 15, r.w - 22,
+              val.empty() ? 0x7a7060 : 0xffffff, false);
+      };
+      fieldRow(0, box.y + 242, "Server URL", remoteUrl,
+               kDefaultServerUrl, false);
+      fieldRow(1, box.y + 294, "Username", remoteUser,
+               "Letters, digits, _ or -", false);
+      fieldRow(2, box.y + 346, "Password", remotePass,
+               "8+ characters (not saved)", true);
+      fieldRow(3, box.y + 398, "Server Code", remoteInvite,
+               "Only needed when registering", false);
+
+      const float bw = 172.f, gap = 14.f;
+      const float sx = box.cx() - (bw * 2 + gap) * .5f;
+      auto actionBtn = [&](int i, int action, const string &lbl) {
+        Rect b{sx + i * (bw + gap), box.y + 448, bw, 38};
+        menuButtons.push_back({b, action, 0, ""});
+        bool over = b.has(mx, my);
+        line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? 1.f : .75f);
+        line(b.cx(), b.cy(), b.w, b.h, over ? 0x4b3b22 : 0x2a2216, .98f);
+        title(lbl, b.cx(), b.cy(), 15, b.w - 14, over ? 0xffffff : amber,
               false);
-        Rect newBtn{box.x + box.w - 208, box.y + 178, 164, 32};
-        menuButtons.push_back({newBtn, 17, 0, ""});
-        bool overN = newBtn.has(mx, my);
-        line(newBtn.cx(), newBtn.cy(), newBtn.w + 2, newBtn.h + 2, amber,
-             overN ? 1.f : .7f);
-        line(newBtn.cx(), newBtn.cy(), newBtn.w, newBtn.h,
-             overN ? 0x3d301d : 0x1f1a13, .98f);
-        title("+ New Connection", newBtn.cx(), newBtn.cy(), 13, 148,
-              overN ? 0xffffff : amber, false);
-
-        int shown = min(5, int(savedServers.size()));
-        for (int i = 0; i < shown; ++i) {
-          const auto &sv = savedServers[i];
-          Rect row{box.x + 44, box.y + 224 + i * 62.f, box.w - 132, 50};
-          Rect del{row.x + row.w + 8.f, row.y + 9.f, 36.f, 32.f};
-          menuButtons.push_back({row, 18, i, ""});
-          menuButtons.push_back({del, 19, i, ""});
-          bool over = row.has(mx, my), overD = del.has(mx, my);
-          line(row.cx(), row.cy(), row.w + 2, row.h + 2, amber,
-               over ? .95f : .45f);
-          line(row.cx(), row.cy(), row.w, row.h,
-               over ? 0x292218 : 0x1a1712, .96f);
-          title(sv.url, row.x + 250, row.y + 17, 15, 460,
-                over ? 0xffffff : paper, false);
-          title("User: " + (sv.user.empty() ? "(enter username)" : sv.user),
-                row.x + 250, row.y + 36, 12, 460, 0xc2b39a, false);
-          title("Connect", row.x + row.w - 52, row.cy(), 13, 86,
-                over ? 0xffffff : amber, false);
-
-          line(del.cx(), del.cy(), del.w + 1, del.h + 1, 0xc27c69,
-               overD ? .95f : .45f);
-          line(del.cx(), del.cy(), del.w, del.h,
-               overD ? 0x3d201a : 0x1d1412, .96f);
-          title("×", del.cx(), del.cy(), 16, 24,
-                overD ? 0xffffff : 0xffb3a1, false);
-        }
-        title("Click a saved connection to sign in, or add a new server.",
-              box.cx(), box.y + 544, 13, 520, 0x9b8f79, false);
-      } else {
-        title("Connect to a Remote Hearth Server", box.cx(), box.y + 190, 19,
-              520, amber, false);
-        auto fieldRow = [&](int idx, float ry, const string &label,
-                            const string &val, const string &placeholder,
-                            bool secret) {
-          title(label, box.x + 132, ry, 15, 160, paper, false);
-          Rect r{box.x + 226, ry - 18, box.w - 280, 36};
-          menuButtons.push_back({r, 10, idx, ""});
-          bool active = (remoteField == idx);
-          line(r.cx(), r.cy(), r.w + 2, r.h + 2, active ? amber : 0x7d6b4e,
-               active ? 1.f : .5f);
-          line(r.cx(), r.cy(), r.w, r.h, 0x0c0b09, .98f);
-          string shown = val.empty()
-                             ? placeholder
-                             : (secret ? string(val.size(), '*') : val);
-          title(shown, r.cx(), r.cy(), 15, r.w - 22,
-                val.empty() ? 0x7a7060 : 0xffffff, false);
-        };
-        fieldRow(0, box.y + 242, "Server URL", remoteUrl,
-                 "https://host.tailnet.ts.net", false);
-        fieldRow(1, box.y + 294, "Username", remoteUser,
-                 "Letters, digits, _ or -", false);
-        fieldRow(2, box.y + 346, "Password", remotePass,
-                 "8+ characters (not saved)", true);
-        fieldRow(3, box.y + 398, "Server Code", remoteInvite,
-                 "Only needed when registering", false);
-
-        const bool showBack = !savedServers.empty();
-        const float bw = showBack ? 148.f : 172.f;
-        const float gap = 14.f;
-        const int cnt = showBack ? 3 : 2;
-        const float sx = box.cx() - (bw * cnt + gap * (cnt - 1)) * .5f;
-        auto actionBtn = [&](int i, int action, const string &lbl) {
-          Rect b{sx + i * (bw + gap), box.y + 448, bw, 38};
-          menuButtons.push_back({b, action, 0, ""});
-          bool over = b.has(mx, my);
-          line(b.cx(), b.cy(), b.w + 2, b.h + 2, amber, over ? 1.f : .75f);
-          line(b.cx(), b.cy(), b.w, b.h, over ? 0x4b3b22 : 0x2a2216, .98f);
-          title(lbl, b.cx(), b.cy(), 15, b.w - 14, over ? 0xffffff : amber,
-                false);
-        };
-        actionBtn(0, 11, "Sign In");
-        actionBtn(1, 12, "Register");
-        if (showBack) actionBtn(2, 20, "← Saved");
-        title("Tab switches fields  ·  Ctrl+V pastes  ·  Enter signs in",
-              box.cx(), box.y + 506, 12, 520, 0x9b8f79, false);
-      }
+      };
+      actionBtn(0, 11, "Sign In");
+      actionBtn(1, 12, "Register");
+      title("Tab switches fields  ·  Ctrl+V pastes  ·  Enter signs in",
+            box.cx(), box.y + 506, 12, 520, 0x9b8f79, false);
     }
 
     if (!menuError.empty())
@@ -2538,11 +2486,10 @@ struct Room {
             menuTab = 3;
             menuError.clear();
             menuStatus.clear();
-            addingConnection = savedServers.empty();
-            if (remoteUrl.empty()) {
+            addingConnection = true;
+            if (remoteUrl.empty())
               remoteUrl = defaultServerUrl();
-              remoteField = 1; // jump straight to Username
-            }
+            remoteField = remoteUser.empty() ? 1 : 2;
           } else if (mb.action == 17) {
             addingConnection = true;
             remoteField = 1;
@@ -2867,8 +2814,7 @@ struct Room {
             if (!clip.empty())
               joinCode = clip.substr(0, 32);
           }
-        } else if (menuOpen && menuTab == 3 &&
-                   (addingConnection || savedServers.empty())) {
+        } else if (menuOpen && menuTab == 3) {
           string *dst = activeRemoteField();
           if (!e.key.repeat && k == SDLK_TAB) {
             remoteField = (remoteField + ((e.key.mod & SDL_KMOD_SHIFT) ? 3 : 1)) % 4;
