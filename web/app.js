@@ -87,6 +87,7 @@ const state = {
   // Visual diff positions for flights
   prevRects: new Map(),
   prevHandCounts: new Map(),
+  knownCommanders: new Map(),
   // Dragging
   drag: null,
   // Art & Audio
@@ -802,7 +803,7 @@ function renderTable(v) {
       <span>Deck ${mySeat.deck ?? 0}</span>
     </div>`;
 
-  // Left vertical hand rail
+  // Bottom horizontal hand row
   const handEl = $("local-hand");
   handEl.innerHTML = "";
   (v.hand || []).forEach((obj) => {
@@ -811,6 +812,7 @@ function renderTable(v) {
     wireHandCard(el, obj, li);
     handEl.appendChild(el);
   });
+  layoutHandFan();
 
   // Local battlefield
   const localBoard = $("local-board");
@@ -819,11 +821,125 @@ function renderTable(v) {
   localBoard.replaceWith(localMat);
   localMat.id = "local-board";
 
-  // Local zones & action panel
+  // Local zones, always-visible Commander slot & action panel
   const lzones = $("local-zones");
   lzones.innerHTML = "";
-  lzones.append(...buildZoneGrid(me, mySeat, v, false).childNodes);
+  lzones.classList.toggle("four-col", !v.engine);
+  lzones.append(...buildZoneGrid(me, mySeat, v, false, Boolean(v.engine)).childNodes);
+  renderCommanderSlot(v);
   renderActionPanel(v);
+}
+
+function layoutHandFan() {
+  const handEl = $("local-hand");
+  if (!handEl) return;
+  const cards = Array.from(handEl.querySelectorAll(":scope > .card"));
+  if (!cards.length) return;
+  const n = cards.length;
+  const avail = Math.max(180, handEl.clientWidth - 24);
+  // Compute each card's natural width from the hand height & card aspect ratio.
+  const cardH = Math.max(96, handEl.clientHeight - 10);
+  const cardW = Math.min(156, cardH * (672 / 936));
+  const normalGap = 8;
+  let marginLeft = normalGap;
+  if (n > 1 && n * cardW + (n - 1) * normalGap > avail) {
+    const step = Math.max(36, (avail - cardW) / (n - 1));
+    marginLeft = Math.min(normalGap, step - cardW);
+  }
+  cards.forEach((c, i) => {
+    c.style.marginLeft = i === 0 ? "0px" : `${marginLeft.toFixed(1)}px`;
+  });
+}
+
+function renderCommanderSlot(v) {
+  const slot = $("commander-slot");
+  if (!slot) return;
+  if (!v || !v.engine) {
+    slot.hidden = true;
+    slot.innerHTML = "";
+    return;
+  }
+  slot.hidden = false;
+  slot.innerHTML = "";
+  const me = v.me;
+  const mySeat = v.seats[me] || {};
+  const cmdZone = Array.isArray(mySeat.command) ? mySeat.command : [];
+  const key = `${v.room || state.roomId}/${me}`;
+  if (cmdZone.length) {
+    state.knownCommanders.set(key, cmdZone[cmdZone.length - 1]);
+  }
+  const remembered = state.knownCommanders.get(key) || null;
+  const cmdName = remembered ? stripSuffix(remembered.name || "") : "";
+  const findByName = (arr) => Array.isArray(arr) && cmdName
+    ? arr.find((c) => stripSuffix(c.name || "") === cmdName)
+    : null;
+
+  let liveObj = cmdZone.length ? cmdZone[cmdZone.length - 1] : null;
+  let where = liveObj ? "Command zone" : "";
+  let zoneKey = "command";
+  if (!liveObj && cmdName) {
+    const onBoard = findByName(mySeat.board);
+    if (onBoard) { liveObj = onBoard; where = "On battlefield"; zoneKey = "board"; }
+    else {
+      const onStack = (v.stack || []).find((c) => c.controller === me && stripSuffix(c.name || "") === cmdName);
+      if (onStack) { liveObj = onStack; where = "On the stack"; zoneKey = "stack"; }
+      else {
+        const inHand = findByName(v.hand);
+        if (inHand) { liveObj = inHand; where = "In hand"; zoneKey = "hand"; }
+        else {
+          const inGrave = findByName(mySeat.discard);
+          if (inGrave) { liveObj = inGrave; where = "Graveyard"; zoneKey = "discard"; }
+          else {
+            const inExile = findByName(mySeat.exile);
+            if (inExile) { liveObj = inExile; where = "Exile"; zoneKey = "exile"; }
+          }
+        }
+      }
+    }
+  }
+  const shown = liveObj || remembered;
+  const li = liveObj && (zoneKey === "command" || zoneKey === "board" || zoneKey === "hand")
+    ? linkedIndex(liveObj)
+    : -1;
+  const cmdInfo = Array.isArray(mySeat.commanders) ? mySeat.commanders[0] : null;
+  const tax = cmdInfo && typeof cmdInfo.tax === "number" ? cmdInfo.tax : 0;
+
+  if (shown) {
+    const cardEl = makeCardEl(shown, { zone: zoneKey, owner: me, legalIdx: li });
+    if (zoneKey !== "command") cardEl.classList.add("away");
+    cardEl.addEventListener("click", () => {
+      if (li >= 0) answerPrompt(li);
+      else openInspect(shown, me, zoneKey);
+    });
+    slot.appendChild(cardEl);
+  } else {
+    const ph = document.createElement("div");
+    ph.className = "commander-placeholder";
+    ph.textContent = "Commander";
+    slot.appendChild(ph);
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "commander-meta";
+  const lbl = document.createElement("div");
+  lbl.className = "commander-label";
+  lbl.textContent = "Commander";
+  const nm = document.createElement("div");
+  nm.className = "commander-name";
+  nm.textContent = shown ? stripSuffix(shown.name || "Commander") : "—";
+  const st = document.createElement("div");
+  st.className = "commander-status" + (li >= 0 && zoneKey === "command" ? " ready" : "");
+  st.textContent = li >= 0 && zoneKey === "command"
+    ? "Castable · click"
+    : (where || (shown ? "In deck" : "Waiting..."));
+  meta.append(lbl, nm, st);
+  if (tax > 0) {
+    const tx = document.createElement("span");
+    tx.className = "commander-tax";
+    tx.textContent = `Tax +${tax}`;
+    meta.appendChild(tx);
+  }
+  slot.appendChild(meta);
 }
 
 function formatMana(m) {
@@ -877,7 +993,7 @@ function buildBoardMat(who, seat, pendingList, v) {
   return mat;
 }
 
-function buildZoneGrid(who, seat, v, compact) {
+function buildZoneGrid(who, seat, v, compact, hideCommand = false) {
   const zg = document.createElement("div");
   zg.className = "zone-grid";
   const defs = [
@@ -885,7 +1001,7 @@ function buildZoneGrid(who, seat, v, compact) {
     ["deck", "Library"],
     ["discard", "Grave"],
     ["exile", "Exile"],
-  ];
+  ].filter(([k]) => !(hideCommand && k === "command"));
   defs.forEach(([key, label]) => {
     const val = seat[key];
     const count = Array.isArray(val) ? val.length : (Number(val) || 0);
@@ -1069,7 +1185,7 @@ function wireHandCard(el, obj, legalIdx) {
         drag.ghost.style.top = `${me.clientY - drag.halfH}px`;
         const board = $("local-board");
         if (board) {
-          const over = legalIdx >= 0 && me.clientX >= board.getBoundingClientRect().left;
+          const over = legalIdx >= 0 && me.clientY <= board.getBoundingClientRect().bottom;
           board.classList.toggle("drop-active", over);
         }
       }
@@ -1081,7 +1197,7 @@ function wireHandCard(el, obj, legalIdx) {
     const onUp = (ue) => {
       if (ue.pointerId !== pid) return;
       const boardRect = $("local-board")?.getBoundingClientRect();
-      const droppedOnBoard = Boolean(boardRect && ue.clientX >= boardRect.left);
+      const droppedOnBoard = Boolean(boardRect && ue.clientY <= boardRect.bottom);
       cleanup();
       if (legalIdx >= 0) {
         if (!moved || droppedOnBoard) answerPrompt(legalIdx);
@@ -1422,6 +1538,7 @@ function showMenu() {
   state.lastRev = -1;
   state.lastRenderKey = "";
   state.lastLobbyKey = "";
+  state.knownCommanders.clear();
   syncWaitTimer(null);
   state.view = null;
   state.fullHistory = [];
@@ -1519,6 +1636,7 @@ async function enterRoom(roomId, invite = "") {
   state.lastRev = -1;
   state.lastRenderKey = "";
   state.lastLobbyKey = "";
+  state.knownCommanders.clear();
   syncWaitTimer(null);
   state.seenRollRoom = "";
   state.fullHistory = [];
@@ -1812,6 +1930,9 @@ function wireEvents() {
     }
     if (k === "d" && state.view && !state.view.engine) sendAction("draw");
   });
+
+  // Refit hand fan cleanly on viewport resize.
+  window.addEventListener("resize", () => layoutHandFan());
 
   // Refresh immediately when returning to the tab.
   document.addEventListener("visibilitychange", () => {
