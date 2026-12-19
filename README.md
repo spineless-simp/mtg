@@ -101,12 +101,9 @@ Only your server needs Python, Java, and XMage. Friends only run the native clie
    ```
    The server prints your **Registration code** (also retrievable anytime with `python3 -B ux/host_server.py --print-invite`). It binds to `127.0.0.1` by default and refuses plain HTTP on non-loopback addresses without `--tls`.
 2. Share your `https://<host>.<tailnet>.ts.net` URL and registration code with friends.
-3. On each friend's PC, just run or double-click the client (no flags, no Tailscale, no Java, no XMage needed):
-   ```sh
-   ./build/UX2/hearth     # Linux
-   hearth.exe             # Windows
-   ```
-   Choose **Play Online** (defaults to `https://warehouse.tail143142.ts.net/`, override with `HEARTH_SERVER_URL` or edit in the form), enter a username, password (8+ chars), and **Server Code**, then click **Register** (**Sign In** on later launches). Built-in server decks live on the host (`~/.local/state/hearth/server/decks/` + Starter Commander cache) and are listed automatically via `op: "decks"` without client updates. Then **Create**, **Join** (by game invite code), or **Resume** matches. Multi-human games open a **Game Lobby** showing each seat's validity (`✓ Original` on resume) and presence — the host clicks **Start Game** / **Resume Game** only once every original player is verified and present.
+3. **Play in any browser (recommended — zero installs, works on Windows/Mac/Linux/tablets):**
+   Open **`https://warehouse.tail143142.ts.net/`** (served straight from `web/` and `assets/` on the same origin by `ux/host_server.py`). Enter a username, password (8+ chars), and the **Server Code**, then click **Register** (**Sign In** on later visits). Built-in server decks live on the host (`~/.local/state/hearth/server/decks/` + Starter Commander cache) and are listed automatically via `op: "decks"`. Each player's browser loads card faces directly from Scryfall and plays the bundled Kenney Casino Audio cues.
+   - *(The native desktop client `./build/UX2/hearth` / `hearth.exe` also still works against the exact same server URL.)*
 
 ---
 

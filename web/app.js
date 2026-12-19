@@ -1,0 +1,1603 @@
+// Hearth browser client — zero-build ES module speaking the exact v2 JSON API
+// served on the same origin by league/server.py + ux/host_server.py.
+
+const SEAT_COLORS = ["#9ee0cf", "#ffb895", "#aacfff", "#dbbbff"];
+const PHASE_NAMES = {
+  "Starting game": "Getting started",
+  "untap step": "Untap",
+  upkeep: "Upkeep",
+  "draw step": "Draw",
+  "precombat main step": "Main phase",
+  "begin combat step": "Combat",
+  "declare attackers step": "Attackers",
+  "declare blockers step": "Blockers",
+  "first combat damage": "First strike damage",
+  "combat damage step": "Combat damage",
+  "end of combat step": "End of combat",
+  "postcombat main step": "Second main phase",
+  "end turn step": "End step",
+  "end step": "End step",
+  "cleanup step": "Cleanup",
+};
+const PHASE_PILLS = [
+  ["upkeep", "Upk"], ["draw", "Draw"], ["main1", "M1"],
+  ["combat", "Cbt"], ["attackers", "Atk"], ["blockers", "Blk"],
+  ["damage", "Dmg"], ["main2", "M2"], ["end", "End"], ["turn", "Pass"],
+];
+const AUDIO_FILES = {
+  place: ["/assets/audio/card-place-1.wav", "/assets/audio/card-place-2.wav"],
+  draw: ["/assets/audio/card-slide-1.wav", "/assets/audio/card-slide-2.wav"],
+  tap: ["/assets/audio/card-shove-3.wav", "/assets/audio/card-shove-4.wav"],
+  pickup: ["/assets/audio/card-slide-5.wav"],
+  shuffle: ["/assets/audio/card-shuffle.wav"],
+};
+
+const $ = (id) => document.getElementById(id);
+
+const SETTINGS_KEY = "hearth.settings.v1";
+const SESSION_KEY = "hearth.session.v1";
+const ART_CACHE_KEY = "hearth.art.v1";
+
+const DEFAULT_SETTINGS = {
+  animSpeed: 1,
+  motion: "natural",
+  botPaceMs: 750,
+  volume: 1,
+  respondSec: 5,
+  oppFlip: "tabletop",
+};
+
+const state = {
+  settings: loadJSON(SETTINGS_KEY, DEFAULT_SETTINGS, true),
+  token: "",
+  user: "",
+  roomId: "",
+  roomInvite: "",
+  view: null,
+  lastRev: -1,
+  submittedSeq: -1,
+  browsing: false,
+  historyOpen: false,
+  fullHistory: [],
+  lastSeq: -1,
+  menuMode: "starter",
+  menuSeats: 4,
+  menuHumans: "1",
+  pollTimer: null,
+  pollInFlight: false,
+  // D20 roll
+  seenRollRoom: "",
+  diceActive: false,
+  diceTimer: null,
+  // Respond flow
+  respondOpen: false,
+  respondSeq: -1,
+  respondStackId: "",
+  respondStart: 0,
+  respondPausedMs: 0,
+  respondPauseAt: 0,
+  respondRaf: 0,
+  dismissedRespond: new Set(),
+  // Visual diff positions for flights
+  prevRects: new Map(),
+  prevHandCounts: new Map(),
+  // Dragging
+  drag: null,
+  // Art & Audio
+  artUrls: loadJSON(ART_CACHE_KEY, {}),
+  artQueue: [],
+  artPending: new Set(),
+  artBusy: false,
+  audioCtx: null,
+  audioBuffers: new Map(),
+};
+
+function loadJSON(key, fallback, merge = false) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return merge ? { ...fallback } : fallback;
+    const parsed = JSON.parse(raw);
+    return merge ? { ...fallback, ...parsed } : parsed;
+  } catch {
+    return merge ? { ...fallback } : fallback;
+  }
+}
+
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch {}
+  applySettingsVisuals();
+}
+
+function saveSession(token, user) {
+  state.token = token;
+  state.user = user;
+  try {
+    if (token) localStorage.setItem(SESSION_KEY, JSON.stringify({ token, user }));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {}
+}
+
+function applySettingsVisuals() {
+  document.documentElement.style.setProperty("--anim-scale", String(state.settings.animSpeed || 1));
+  document.body.classList.toggle("motion-reduced", state.settings.motion === "reduced");
+  document.body.classList.toggle("motion-instant", state.settings.motion === "instant");
+  document.body.classList.toggle("opp-tabletop", state.settings.oppFlip !== "upright");
+  document.querySelectorAll("[data-setting]").forEach((row) => {
+    const key = row.dataset.setting;
+    const cur = String(state.settings[key]);
+    row.querySelectorAll(".seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.val === cur);
+    });
+  });
+}
+
+// ---------- API helper ----------
+async function rpc(payload) {
+  const body = { v: 2, ...payload };
+  if (!body.token && state.token) body.token = state.token;
+  const resp = await fetch("/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return resp.json();
+}
+
+function randId() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function sendAction(cmd, extra = {}) {
+  if (!state.view || !state.roomId) return null;
+  const res = await rpc({
+    op: "action",
+    room: state.roomId,
+    rev: state.view.rev,
+    request: randId(),
+    cmd,
+    ...extra,
+  });
+  if (res && !res.error && res.seats) applyView(res);
+  return res;
+}
+
+async function answerPrompt(index) {
+  const v = state.view;
+  if (!v || !v.engine || v.actor !== v.me || !v.prompt) return;
+  if (state.submittedSeq === v.sequence) return;
+  if (index < 0 || index >= v.prompt.options.length) return;
+  state.submittedSeq = v.sequence;
+  playCue("place");
+  const res = await sendAction("answer", {
+    sequence: v.sequence,
+    index,
+    planVersion: v.priority ? v.priority.version : 0,
+  });
+  if (res && res.error) state.submittedSeq = -1;
+}
+
+async function sendPlan(mode, point) {
+  const v = state.view;
+  if (!v || !v.engine || !v.priority) return;
+  playCue("place");
+  await sendAction("plan", {
+    sequence: v.sequence,
+    context: v.priority.context,
+    planVersion: v.priority.version,
+    mode,
+    point,
+  });
+}
+
+async function sendPace() {
+  if (!state.view || !state.view.engine) return;
+  await sendAction("pace", { ms: Number(state.settings.botPaceMs) || 0 });
+}
+
+// ---------- Audio (Kenney Casino Audio via Web Audio API) ----------
+function unlockAudio() {
+  if (state.audioCtx) {
+    if (state.audioCtx.state === "suspended") state.audioCtx.resume().catch(() => {});
+    return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (Ctx) state.audioCtx = new Ctx();
+}
+
+async function playCue(kind) {
+  const vol = Number(state.settings.volume);
+  if (!vol || !state.audioCtx || !AUDIO_FILES[kind]) return;
+  const files = AUDIO_FILES[kind];
+  const url = files[Math.floor(Math.random() * files.length)];
+  try {
+    let buf = state.audioBuffers.get(url);
+    if (!buf) {
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      buf = await state.audioCtx.decodeAudioData(await resp.arrayBuffer());
+      state.audioBuffers.set(url, buf);
+    }
+    const src = state.audioCtx.createBufferSource();
+    src.buffer = buf;
+    const gain = state.audioCtx.createGain();
+    gain.gain.value = vol === 2 ? 0.65 : 0.3;
+    src.connect(gain).connect(state.audioCtx.destination);
+    src.start();
+  } catch {}
+}
+
+// ---------- Dynamic Scryfall card art (direct in browser, polite rate limit) ----------
+function stripSuffix(name) {
+  const idx = String(name || "").indexOf(" · ");
+  return idx >= 0 ? name.slice(0, idx) : String(name || "");
+}
+
+function requestArt(name) {
+  const clean = stripSuffix(name).trim();
+  if (!clean || clean === "Object" || clean === "Face-down card") return null;
+  if (clean in state.artUrls) return state.artUrls[clean];
+  if (!state.artPending.has(clean)) {
+    state.artPending.add(clean);
+    state.artQueue.push(clean);
+    pumpArtQueue();
+  }
+  return null;
+}
+
+async function pumpArtQueue() {
+  if (state.artBusy || !state.artQueue.length) return;
+  state.artBusy = true;
+  while (state.artQueue.length) {
+    const name = state.artQueue.shift();
+    try {
+      const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`;
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const data = await resp.json();
+        const imgUrl =
+          (data.image_uris && (data.image_uris.normal || data.image_uris.small)) ||
+          (data.card_faces && data.card_faces[0]?.image_uris?.normal) ||
+          "";
+        state.artUrls[name] = imgUrl;
+        try { localStorage.setItem(ART_CACHE_KEY, JSON.stringify(state.artUrls)); } catch {}
+        if (imgUrl) {
+          document.querySelectorAll(`[data-art-name="${CSS.escape(name)}"]`).forEach((el) => {
+            if (!el.querySelector("img")) {
+              const img = document.createElement("img");
+              img.src = imgUrl;
+              img.alt = name;
+              img.draggable = false;
+              const fb = el.querySelector(".card-fallback");
+              if (fb) fb.remove();
+              el.prepend(img);
+            }
+          });
+        }
+      } else {
+        state.artUrls[name] = "";
+      }
+    } catch {
+      state.artUrls[name] = "";
+    }
+    await new Promise((r) => setTimeout(r, 95));
+  }
+  state.artBusy = false;
+}
+
+// ---------- Card element factory ----------
+function makeCardEl(obj, { zone = "board", owner = 0, hidden = false, legalIdx = -1, attacking = false, stackOrder = -1 } = {}) {
+  const el = document.createElement("div");
+  el.className = "card";
+  if (hidden) {
+    el.classList.add("back");
+    return el;
+  }
+  const rawName = obj.name || (typeof obj === "number" ? `Card #${obj}` : "Card");
+  const cleanName = stripSuffix(rawName);
+  el.dataset.artName = cleanName;
+  if (obj.id != null) el.dataset.cardKey = `${owner}/${zone}/${obj.id}`;
+  if (obj.tapped || obj.a === 90) el.classList.add("tapped");
+  if (zone === "board" && obj.sick && String(obj.type || "").includes("Creature"))
+    el.classList.add("sick");
+  if (legalIdx >= 0) el.classList.add("legal");
+  if (attacking) el.classList.add("attacking");
+
+  const imgUrl = requestArt(cleanName);
+  if (imgUrl) {
+    const img = document.createElement("img");
+    img.src = imgUrl;
+    img.alt = cleanName;
+    img.draggable = false;
+    el.appendChild(img);
+  } else {
+    const fb = document.createElement("div");
+    fb.className = "card-fallback";
+    fb.innerHTML = `<span class="cf-name">${esc(cleanName)}</span><span class="cf-type">${esc(obj.type || "")}</span>`;
+    el.appendChild(fb);
+  }
+
+  if (stackOrder >= 0) {
+    const b = document.createElement("span");
+    b.className = "stack-badge";
+    b.textContent = String(stackOrder + 1);
+    el.appendChild(b);
+  }
+  if (obj.pt) {
+    const pt = document.createElement("span");
+    pt.className = "card-pt";
+    pt.textContent = obj.pt;
+    el.appendChild(pt);
+  }
+  const ctext = formatCounters(obj.counters);
+  if (ctext) {
+    const c = document.createElement("span");
+    c.className = "card-counters";
+    c.textContent = ctext;
+    el.appendChild(c);
+  }
+
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    openInspect(obj, owner, zone);
+  });
+
+  return el;
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (ch) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[ch]));
+}
+
+function formatCounters(map) {
+  if (!map || typeof map !== "object") return "";
+  const parts = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (v) parts.push(`${k} ${v}`);
+  }
+  return parts.join(" ");
+}
+
+function laneOf(typeStr) {
+  const t = String(typeStr || "");
+  if (t.includes("Creature")) return "creatures";
+  if (t.includes("Land")) return "lands";
+  return "supports";
+}
+
+function linkedIndex(obj) {
+  const v = state.view;
+  if (!v || !v.engine || !v.prompt || !Array.isArray(v.prompt.links) || obj?.id == null)
+    return -1;
+  const id = String(obj.id);
+  let match = -1;
+  for (let i = 0; i < v.prompt.links.length; i++) {
+    if (v.prompt.links[i] === id) {
+      if (match >= 0) return -1;
+      match = i;
+    }
+  }
+  return match;
+}
+
+function declaringAttackers() {
+  return Boolean(state.view?.engine && state.view.actor === state.view.me &&
+    state.view.prompt?.message === "Select attackers");
+}
+function declaringBlockers() {
+  return Boolean(state.view?.engine && state.view.actor === state.view.me &&
+    state.view.prompt?.message === "Select blockers");
+}
+
+// ---------- History merging ----------
+function mergeHistory(incoming) {
+  if (!Array.isArray(incoming) || !incoming.length) return;
+  if (!state.fullHistory.length) {
+    state.fullHistory = [...incoming];
+  } else {
+    const maxK = Math.min(state.fullHistory.length, incoming.length);
+    let overlap = 0;
+    for (let k = maxK; k > 0; k--) {
+      let ok = true;
+      for (let i = 0; i < k; i++) {
+        if (state.fullHistory[state.fullHistory.length - k + i] !== incoming[i]) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) { overlap = k; break; }
+    }
+    for (let i = overlap; i < incoming.length; i++) state.fullHistory.push(incoming[i]);
+    if (state.fullHistory.length > 2000)
+      state.fullHistory = state.fullHistory.slice(state.fullHistory.length - 2000);
+  }
+  const latest = state.fullHistory[state.fullHistory.length - 1] || "Game started";
+  $("ticker-text").textContent = latest;
+  $("log-btn").textContent = `Log · ${state.fullHistory.length}`;
+  if (state.historyOpen) renderHistory();
+}
+
+function renderHistory() {
+  const list = $("history-list");
+  list.innerHTML = "";
+  const total = state.fullHistory.length;
+  $("history-count").textContent = `${total} event${total === 1 ? "" : "s"}`;
+  if (!total) {
+    const empty = document.createElement("p");
+    empty.className = "muted-note";
+    empty.textContent = "No events yet";
+    list.appendChild(empty);
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  state.fullHistory.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "history-row" + (i === total - 1 ? " latest" : "");
+    row.textContent = line;
+    frag.appendChild(row);
+  });
+  list.appendChild(frag);
+  list.scrollTop = list.scrollHeight;
+}
+
+// ---------- Cross-zone flight animation ----------
+function captureRects() {
+  const map = new Map();
+  document.querySelectorAll("[data-card-key]").forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) map.set(el.dataset.cardKey, r);
+  });
+  return map;
+}
+
+function launchFlights(before, after, prevHands, v) {
+  if (state.settings.motion === "instant" || !before.size) return;
+  const speed = Math.max(0.5, Number(state.settings.animSpeed) || 1);
+  const dur = (state.settings.motion === "reduced" ? 180 : 340) / speed;
+  const layer = $("flight-layer");
+  let spawned = 0;
+
+  // Match card IDs moving between zones (board <-> stack <-> hand)
+  const byIdBefore = new Map();
+  for (const [k, r] of before.entries()) {
+    const id = k.slice(k.lastIndexOf("/") + 1);
+    if (id && !byIdBefore.has(id)) byIdBefore.set(id, { key: k, rect: r });
+  }
+  for (const [k, to] of after.entries()) {
+    if (spawned >= 10) break;
+    const prev = before.get(k);
+    if (prev) continue;
+    const id = k.slice(k.lastIndexOf("/") + 1);
+    const hit = byIdBefore.get(id);
+    if (!hit) continue;
+    const from = hit.rect;
+    if (Math.hypot(to.left - from.left, to.top - from.top) < 28) continue;
+    spawnFlight(layer, from, to, k, dur, false);
+    spawned++;
+  }
+
+  // Opponent face-down draws flying into peeking hand fan
+  if (v && Array.isArray(v.seats)) {
+    v.seats.forEach((seat, idx) => {
+      if (idx === v.me || spawned >= 12) return;
+      const oldH = prevHands.get(idx);
+      const newH = typeof seat.hand === "number" ? seat.hand : 0;
+      if (oldH != null && newH > oldH) {
+        const area = document.querySelector(`[data-seat="${idx}"]`);
+        const fan = area?.querySelector(".opp-hand-fan");
+        const deck = area?.querySelector('[data-zone="deck"]');
+        if (fan && deck) {
+          spawnFlight(layer, deck.getBoundingClientRect(), fan.getBoundingClientRect(), "", dur, true);
+          playCue("draw");
+          spawned++;
+        }
+      }
+    });
+  }
+}
+
+function spawnFlight(layer, from, to, key, dur, hidden) {
+  const ghost = document.createElement("div");
+  ghost.className = "flight-card";
+  const w = Math.max(46, Math.min(92, to.width));
+  ghost.style.width = `${w}px`;
+  ghost.style.left = `${from.left}px`;
+  ghost.style.top = `${from.top}px`;
+  if (hidden) {
+    ghost.style.background = "radial-gradient(circle at center, #3e2d1d 0%, #1d150e 72%)";
+  } else {
+    const el = document.querySelector(`[data-card-key="${CSS.escape(key)}"]`);
+    const name = el?.dataset.artName || "";
+    const src = state.artUrls[name];
+    if (src) {
+      const img = document.createElement("img");
+      img.src = src;
+      ghost.appendChild(img);
+    }
+  }
+  layer.appendChild(ghost);
+  const dx = (to.left + to.width * 0.5) - (from.left + from.width * 0.5);
+  const dy = (to.top + to.height * 0.5) - (from.top + from.height * 0.5);
+  const anim = ghost.animate([
+    { transform: "translate(0px, 0px) scale(0.95)", opacity: 0.96 },
+    { transform: `translate(${dx * 0.5}px, ${dy * 0.5 - 26}px) scale(1.08)`, opacity: 1, offset: 0.5 },
+    { transform: `translate(${dx}px, ${dy}px) scale(1)`, opacity: 0.92 },
+  ], { duration: dur, easing: "cubic-bezier(0.22, 0.85, 0.35, 1)" });
+  anim.onfinish = () => ghost.remove();
+  anim.oncancel = () => ghost.remove();
+}
+
+// ---------- Rendering ----------
+function applyView(v) {
+  state.view = v;
+  if (v.invite) state.roomInvite = v.invite;
+
+  const isLobby = Boolean(state.roomId && (v.inLobby || v.waitingForJoin || (v.paused && v.missingPlayers?.length)));
+  if (isLobby) {
+    $("table").hidden = true;
+    $("floating-settings-btn").hidden = false;
+    closeRespond();
+    renderLobbyOverlay(v);
+    return;
+  }
+  $("lobby-overlay").hidden = true;
+
+  const seats = v.seats || [];
+  if (seats.length < 2) {
+    $("table").hidden = true;
+    $("floating-settings-btn").hidden = false;
+    $("menu-overlay").hidden = false;
+    setMenuMsg(v.engine ? `${v.engine}...` : "Starting game...", false);
+    return;
+  }
+
+  $("menu-overlay").hidden = true;
+  $("floating-settings-btn").hidden = true;
+  $("table").hidden = false;
+
+  if (v.engine && state.lastSeq >= 0 && v.sequence < state.lastSeq) {
+    state.fullHistory = [];
+    state.submittedSeq = -1;
+    state.dismissedRespond.clear();
+  }
+  if (v.engine) {
+    state.lastSeq = v.sequence;
+    if (v.history) mergeHistory(v.history);
+  }
+  if (state.submittedSeq !== v.sequence) state.submittedSeq = -1;
+
+  const prevRects = captureRects();
+  const prevHands = new Map(state.prevHandCounts);
+  state.prevHandCounts.clear();
+  seats.forEach((s, i) => state.prevHandCounts.set(i, typeof s.hand === "number" ? s.hand : 0));
+
+  renderTable(v);
+  const nextRects = captureRects();
+  launchFlights(prevRects, nextRects, prevHands, v);
+  state.prevRects = nextRects;
+
+  maybeStartDiceRoll(v);
+  maybeOpenRespond(v);
+}
+
+function renderTable(v) {
+  const me = v.me;
+  const n = v.seats.length;
+  const activeSeat = v.engine ? v.active : v.turn;
+  const isMyTurn = activeSeat === me;
+  const stack = v.stack || [];
+
+  // Group stack objects by controller seat
+  const stackBySeat = new Map();
+  stack.forEach((obj, idx) => {
+    const c = typeof obj.controller === "number" ? obj.controller : me;
+    if (!stackBySeat.has(c)) stackBySeat.set(c, []);
+    stackBySeat.get(c).push({ obj, idx });
+  });
+
+  // Opponents row
+  const oppRow = $("opponents-row");
+  oppRow.innerHTML = "";
+  for (let rel = 1; rel < n; rel++) {
+    const who = (me + rel) % n;
+    const seat = v.seats[who];
+    const area = document.createElement("div");
+    area.className = "seat-area" + (activeSeat === who ? " active-turn" : "");
+    area.dataset.seat = String(who);
+    area.style.setProperty("--accent", SEAT_COLORS[who % 4]);
+
+    // Peeking opponent hand fan (~3/4 tucked behind opaque header)
+    const hcount = typeof seat.hand === "number" ? seat.hand : 0;
+    if (hcount > 0) {
+      const fan = document.createElement("div");
+      fan.className = "opp-hand-fan";
+      const shown = Math.min(10, hcount);
+      for (let j = 0; j < shown; j++) {
+        const back = document.createElement("div");
+        back.className = "opp-hand-back";
+        const delta = j - (shown - 1) * 0.5;
+        back.style.transform = `rotate(${delta * 3.5}deg) translateY(${Math.abs(delta) * 0.7}px)`;
+        fan.appendChild(back);
+      }
+      area.appendChild(fan);
+    }
+
+    const hdr = document.createElement("div");
+    hdr.className = "seat-header";
+    hdr.innerHTML = `
+      <div class="seat-name-wrap">
+        <span class="seat-dot"></span>
+        <span class="seat-name">${esc(seat.name)}</span>
+        ${activeSeat === who ? '<span class="turn-pill">Turn</span>' : ""}
+      </div>
+      <div class="seat-stats">
+        <span><strong>${seat.life ?? "—"}</strong> life</span>
+        <span>H ${hcount}</span>
+        <span>D ${seat.deck ?? 0}</span>
+      </div>`;
+    area.appendChild(hdr);
+
+    const body = document.createElement("div");
+    body.className = "opp-body";
+    const mat = buildBoardMat(who, seat, stackBySeat.get(who) || [], v);
+    body.appendChild(mat);
+    const zg = buildZoneGrid(who, seat, v, true);
+    body.appendChild(zg);
+    area.appendChild(body);
+    oppRow.appendChild(area);
+  }
+
+  // Center bar
+  const badge = $("turn-badge");
+  badge.style.setProperty("--accent", SEAT_COLORS[(activeSeat >= 0 ? activeSeat : 0) % 4]);
+  badge.textContent = activeSeat === me ? "You" : (v.seats[activeSeat]?.name || "—");
+
+  const pills = $("phase-pills");
+  pills.innerHTML = "";
+  const pr = v.priority || {};
+  const curPt = v.engine ? (pr.point || "") : "";
+  const curIdx = PHASE_PILLS.findIndex(([id]) => id === curPt);
+  const stops = new Set(Array.isArray(pr.stops) ? pr.stops : []);
+  const stackEmpty = !v.engine || !stack.length;
+  const fullCtrl = Boolean(v.engine && pr.full);
+
+  PHASE_PILLS.forEach(([pt, label], i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "phase-pill";
+    const ahead = v.engine && curIdx >= 0 && i > curIdx && stackEmpty && !fullCtrl;
+    if (i === curIdx) btn.classList.add("current");
+    if (pr.go === pt) btn.classList.add("go");
+    if (ahead) btn.classList.add("ahead");
+    if (stops.has(pt)) btn.classList.add("has-stop");
+    btn.textContent = label;
+    btn.addEventListener("click", () => {
+      if (v.engine && ahead) sendPlan("go", pt);
+    });
+    btn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (v.engine && pt !== "turn") sendPlan("stop", pt);
+    });
+    pills.appendChild(btn);
+  });
+
+  // Local seat
+  const mySeat = v.seats[me];
+  const localArea = $("local-seat");
+  localArea.classList.toggle("active-turn", isMyTurn);
+  localArea.style.setProperty("--accent", SEAT_COLORS[me % 4]);
+
+  const lhdr = $("local-header");
+  const manaPool = formatMana(mySeat.mana);
+  lhdr.innerHTML = `
+    <div class="seat-name-wrap">
+      <span class="seat-dot"></span>
+      <span class="seat-name">${esc(mySeat.name)} (You)</span>
+      ${isMyTurn ? '<span class="turn-pill">Your Turn</span>' : ""}
+      ${v.engine && v.actor === me && !isMyTurn ? '<span class="turn-pill respond">Respond</span>' : ""}
+    </div>
+    <div class="seat-stats">
+      ${manaPool ? `<span class="mana-tag">${manaPool}</span>` : ""}
+      <span><strong>${mySeat.life ?? "—"}</strong> life</span>
+      <span>Hand ${(v.hand || []).length}</span>
+      <span>Deck ${mySeat.deck ?? 0}</span>
+    </div>`;
+
+  // Left vertical hand rail
+  const handEl = $("local-hand");
+  handEl.innerHTML = "";
+  (v.hand || []).forEach((obj) => {
+    const li = linkedIndex(obj);
+    const el = makeCardEl(obj, { zone: "hand", owner: me, legalIdx: li });
+    wireHandCard(el, obj, li);
+    handEl.appendChild(el);
+  });
+
+  // Local battlefield
+  const localBoard = $("local-board");
+  localBoard.innerHTML = "";
+  const localMat = buildBoardMat(me, mySeat, stackBySeat.get(me) || [], v);
+  localBoard.replaceWith(localMat);
+  localMat.id = "local-board";
+
+  // Local zones & action panel
+  const lzones = $("local-zones");
+  lzones.innerHTML = "";
+  lzones.append(...buildZoneGrid(me, mySeat, v, false).childNodes);
+  renderActionPanel(v);
+}
+
+function formatMana(m) {
+  if (!m || typeof m !== "object") return "";
+  const syms = [];
+  for (const [k, n] of Object.entries(m)) {
+    if (n > 0) syms.push(`${n}${k[0]}`);
+  }
+  return syms.join(" ");
+}
+
+function buildBoardMat(who, seat, pendingList, v) {
+  const mat = document.createElement("div");
+  mat.className = "board-mat";
+  const lanes = { creatures: [], supports: [], lands: [] };
+  (seat.board || []).forEach((obj) => {
+    const lane = v.engine ? laneOf(obj.type) : "creatures";
+    lanes[lane].push(obj);
+  });
+  ["creatures", "supports", "lands"].forEach((key) => {
+    const row = document.createElement("div");
+    row.className = `lane lane-${key}`;
+    lanes[key].forEach((obj) => {
+      const li = linkedIndex(obj);
+      const attacking = Boolean(obj.attacking);
+      const el = makeCardEl(obj, { zone: "board", owner: who, legalIdx: li, attacking });
+      wireBoardCard(el, obj, who, li);
+      row.appendChild(el);
+    });
+    mat.appendChild(row);
+  });
+
+  if (pendingList.length) {
+    const wrap = document.createElement("div");
+    wrap.className = "pending-stack";
+    const lbl = document.createElement("div");
+    lbl.className = "pending-label";
+    lbl.textContent = pendingList.some((p) => p.idx === 0) ? "Pending · Next" : "Pending";
+    wrap.appendChild(lbl);
+    pendingList.forEach(({ obj, idx }) => {
+      const li = linkedIndex(obj);
+      const el = makeCardEl(obj, { zone: "stack", owner: who, legalIdx: li, stackOrder: idx });
+      el.addEventListener("click", () => {
+        if (li >= 0) answerPrompt(li);
+        else openInspect(obj, who, "stack");
+      });
+      wrap.appendChild(el);
+    });
+    mat.appendChild(wrap);
+  }
+  return mat;
+}
+
+function buildZoneGrid(who, seat, v, compact) {
+  const zg = document.createElement("div");
+  zg.className = "zone-grid";
+  const defs = [
+    ["command", v.engine ? "Command" : "Reveal"],
+    ["deck", "Library"],
+    ["discard", "Grave"],
+    ["exile", "Exile"],
+  ];
+  defs.forEach(([key, label]) => {
+    const val = seat[key];
+    const count = Array.isArray(val) ? val.length : (Number(val) || 0);
+    const slot = document.createElement("button");
+    slot.type = "button";
+    slot.dataset.zone = key;
+    slot.className = "zone-slot" + (count > 0 ? " occupied" : "");
+    slot.innerHTML = compact
+      ? `<span>${label}</span><span class="zone-count">${count}</span>`
+      : `<span class="zone-count">${count}</span><span>${label}</span>`;
+    slot.addEventListener("click", () => {
+      if (key === "deck") {
+        if (!v.engine && who === v.me) sendAction("draw");
+        return;
+      }
+      if (Array.isArray(val) && val.length) {
+        if (key === "command" && who === v.me && v.engine) {
+          const cmdObj = val[val.length - 1];
+          const li = linkedIndex(cmdObj);
+          if (li >= 0) { answerPrompt(li); return; }
+        }
+        openZoneBrowser(who, label, val, key);
+      }
+    });
+    zg.appendChild(slot);
+  });
+  return zg;
+}
+
+function renderActionPanel(v) {
+  const panel = $("action-panel");
+  panel.innerHTML = "";
+  const phase = PHASE_NAMES[v.phase] || v.phase || "Free play";
+  const phEl = document.createElement("div");
+  phEl.className = "panel-phase";
+  phEl.textContent = phase;
+  panel.appendChild(phEl);
+
+  if (!v.engine) {
+    const q = document.createElement("div");
+    q.className = "panel-question";
+    q.textContent = "Free table · Drag cards to play, click to tap";
+    panel.appendChild(q);
+    const row = document.createElement("div");
+    row.className = "panel-options";
+    const dBtn = document.createElement("button");
+    dBtn.className = "opt-btn";
+    dBtn.textContent = "Draw Card (D)";
+    dBtn.onclick = () => sendAction("draw");
+    const pBtn = document.createElement("button");
+    pBtn.className = "opt-btn primary";
+    pBtn.textContent = "Pass Turn (Space)";
+    pBtn.onclick = () => sendAction("pass");
+    row.append(dBtn, pBtn);
+    panel.appendChild(row);
+    return;
+  }
+
+  const prompt = v.prompt;
+  const isMyPrompt = v.actor === v.me && prompt && Array.isArray(prompt.options) && prompt.options.length;
+  if (!isMyPrompt) {
+    const who = v.actor >= 0 ? (v.seats[v.actor]?.name || "Opponent") : "Table";
+    const q = document.createElement("div");
+    q.className = "panel-question";
+    q.textContent = v.engine === "Finished" ? `Game over · ${v.result || ""}` : `Waiting for ${who}...`;
+    panel.appendChild(q);
+    return;
+  }
+
+  const passing = prompt.type === "SELECT" && prompt.options[0] === "Pass priority";
+  const qText = friendlyQuestion(prompt, v);
+  if (qText) {
+    const q = document.createElement("div");
+    q.className = "panel-question";
+    q.textContent = qText;
+    panel.appendChild(q);
+  }
+
+  const list = document.createElement("div");
+  list.className = "panel-options";
+  const count = passing && !state.browsing ? 1 : prompt.options.length;
+  for (let i = 0; i < count; i++) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "opt-btn" + (passing && i === 0 ? " primary" : "");
+    const label = friendlyOption(prompt.options[i], prompt, v, i);
+    btn.innerHTML = (passing && i === 0)
+      ? esc(label)
+      : `<span class="opt-key">${i + 1}</span><span>${esc(label)}</span>`;
+    btn.addEventListener("click", () => answerPrompt(i));
+    list.appendChild(btn);
+  }
+  panel.appendChild(list);
+
+  const foot = document.createElement("div");
+  foot.className = "panel-foot";
+  foot.innerHTML = `<span>${passing ? "Tab: choices" : "1–4: pick"}</span><span>Space: advance</span>`;
+  panel.appendChild(foot);
+}
+
+function friendlyQuestion(prompt, v) {
+  const m = String(prompt.message || "");
+  if (prompt.type === "SELECT" && prompt.options[0] === "Pass priority") return "";
+  if (prompt.type === "ASK" && m.includes("ulligan")) return "Keep this hand?";
+  if (m === "Select attackers") return "Drag creatures up to attack";
+  if (m === "Select blockers") return "Drag creatures up to block";
+  return m;
+}
+
+function friendlyOption(raw, prompt, v, i) {
+  const clean = stripSuffix(raw);
+  const passing = prompt.type === "SELECT" && prompt.options[0] === "Pass priority";
+  if (passing && i === 0) {
+    if ((v.stack || []).length || v.active !== v.me) return "Continue";
+    const map = {
+      "precombat main step": "To combat",
+      "postcombat main step": "To end step",
+      upkeep: "To draw",
+      "draw step": "To main phase",
+      "begin combat step": "To attackers",
+      "end of combat step": "To second main",
+    };
+    return map[v.phase] || "Next";
+  }
+  if (prompt.type === "SELECT" && clean === "Done") {
+    if (prompt.message === "Select attackers") return "Confirm attackers";
+    if (prompt.message === "Select blockers") return "Confirm blockers";
+  }
+  return clean;
+}
+
+// ---------- Pointer drag-to-play & drag-to-attack ----------
+function wireHandCard(el, obj, legalIdx) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    unlockAudio();
+    const startX = e.clientX, startY = e.clientY;
+    let moved = false;
+    const onMove = (me) => {
+      if (Math.hypot(me.clientX - startX, me.clientY - startY) > 6) moved = true;
+    };
+    const onUp = (ue) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (legalIdx >= 0) {
+        const boardRect = $("local-board").getBoundingClientRect();
+        const droppedOnBoard = ue.clientX >= boardRect.left;
+        if (!moved || droppedOnBoard) answerPrompt(legalIdx);
+      } else if (!moved) {
+        openInspect(obj, state.view.me, "hand");
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+
+function wireBoardCard(el, obj, who, legalIdx) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    unlockAudio();
+    const v = state.view;
+    if (!v.engine) {
+      if (who === v.me) sendAction("turn", { id: obj.id });
+      return;
+    }
+    const isCombat = (declaringAttackers() || declaringBlockers()) && legalIdx >= 0;
+    const r = el.getBoundingClientRect();
+    const ox = r.left + r.width * 0.5;
+    const oy = r.top + r.height * 0.5;
+    const startX = e.clientX, startY = e.clientY;
+    let moved = false;
+    const line = $("target-line");
+    const onMove = (me) => {
+      if (Math.hypot(me.clientX - startX, me.clientY - startY) > 8) moved = true;
+      if (isCombat && moved) {
+        const col = declaringAttackers() ? "#ff6b4a" : "#6fc7ff";
+        line.setAttribute("x1", ox);
+        line.setAttribute("y1", oy);
+        line.setAttribute("x2", me.clientX);
+        line.setAttribute("y2", me.clientY);
+        line.setAttribute("stroke", col);
+        line.setAttribute("marker-end", declaringAttackers() ? "url(#arrow-red)" : "url(#arrow-blue)");
+        line.hidden = false;
+      }
+    };
+    const onUp = (ue) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      line.hidden = true;
+      if (legalIdx >= 0) {
+        if (isCombat && moved) {
+          const localTop = $("local-board").getBoundingClientRect().top;
+          if (ue.clientY < localTop + 40) answerPrompt(legalIdx);
+        } else {
+          answerPrompt(legalIdx);
+        }
+      } else if (!moved) {
+        openInspect(obj, who, "board");
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+
+// ---------- Inspect & Zone browser ----------
+function openInspect(obj, owner, zone) {
+  const wrap = $("inspect-card-wrap");
+  wrap.innerHTML = "";
+  wrap.appendChild(makeCardEl(obj, { zone, owner }));
+  const name = state.view?.seats?.[owner]?.name || "Table";
+  const zname = zone === "discard" ? "Graveyard" : zone === "stack" ? "Pending" : zone;
+  $("inspect-meta").textContent = `${name} · ${zname}${obj.pt ? ` · ${obj.pt}` : ""}`;
+  $("inspect-overlay").hidden = false;
+}
+
+function openZoneBrowser(who, label, items, key) {
+  $("zone-title").textContent = `${state.view.seats[who]?.name || ""} · ${label} (${items.length})`;
+  const grid = $("zone-grid-view");
+  grid.innerHTML = "";
+  items.forEach((obj) => {
+    const el = makeCardEl(obj, { zone: key, owner: who });
+    el.addEventListener("click", () => openInspect(obj, who, key));
+    grid.appendChild(el);
+  });
+  $("zone-overlay").hidden = false;
+}
+
+// ---------- Lobby overlay ----------
+function renderLobbyOverlay(v) {
+  $("menu-overlay").hidden = true;
+  $("lobby-overlay").hidden = false;
+  const isResume = Boolean(v.isResume);
+  const allPresent = Boolean(v.allPresent);
+  const host = v.host || "";
+  const isHost = Boolean(state.user && state.user === host);
+  $("lobby-title").textContent = isResume
+    ? "Resume Game Lobby"
+    : v.waitingForJoin
+      ? "Game Lobby — Waiting for Players"
+      : "Game Lobby — Ready to Start";
+
+  const roster = $("lobby-roster");
+  roster.innerHTML = "";
+  let presentCount = 0;
+  (v.roster || []).forEach((r, idx) => {
+    if (r.present) presentCount++;
+    const row = document.createElement("div");
+    row.className = "roster-row" + (r.present ? " present" : "");
+    const label = r.name ? `Seat ${idx + 1} · ${r.name}` : `Seat ${idx + 1} · Waiting for player...`;
+    const badge = !r.name
+      ? "Empty"
+      : r.original
+        ? (r.present ? "✓ Original · Present" : "Original · Absent")
+        : idx === 0
+          ? (r.present ? "Host · Present" : "Host · Absent")
+          : (r.present ? "✓ Ready" : "Absent");
+    row.innerHTML = `<div class="roster-left"><span class="roster-dot"></span><span>${esc(label)}</span></div><span class="roster-badge">${esc(badge)}</span>`;
+    roster.appendChild(row);
+  });
+
+  const expected = v.expectedHumans || (v.roster || []).length || 2;
+  $("lobby-status").textContent = allPresent
+    ? `All ${expected} players verified & present`
+    : `${presentCount} / ${expected} players present · Game cannot start until all join`;
+  $("lobby-invite").textContent = state.roomInvite || v.invite || "—";
+  $("lobby-note").textContent = isResume
+    ? "Only original players passing verification can rejoin this match."
+    : "Share the invite code so every player can join the lobby.";
+
+  const startBtn = $("lobby-start-btn");
+  startBtn.disabled = !(isHost && allPresent);
+  startBtn.textContent = !isHost
+    ? `Host: ${host || "..."}`
+    : allPresent
+      ? (isResume ? "Resume Game" : "Start Game")
+      : "Waiting...";
+}
+
+// ---------- Animated D20 turn-order roll ----------
+function maybeStartDiceRoll(v) {
+  if (!v.diceRoll || !Array.isArray(v.diceRoll.rolls) || !state.roomId) return;
+  if (state.seenRollRoom === state.roomId) return;
+  state.seenRollRoom = state.roomId;
+  if (state.settings.motion === "instant") return;
+  const rolls = v.diceRoll.rolls;
+  const winner = v.diceRoll.winner;
+  const overlay = $("dice-overlay");
+  const row = $("dice-row");
+  const heading = $("dice-heading");
+  heading.textContent = "Rolling D20 for Turn Order";
+  row.innerHTML = "";
+  const slots = rolls.map((val, i) => {
+    const slot = document.createElement("div");
+    slot.className = "die-slot";
+    slot.style.setProperty("--accent", SEAT_COLORS[i % 4]);
+    slot.innerHTML = `<div class="d20">20</div><div class="die-name">${esc(v.seats[i]?.name || `Seat ${i + 1}`)}</div>`;
+    row.appendChild(slot);
+    return { slot, die: slot.querySelector(".d20"), val };
+  });
+  state.diceActive = true;
+  overlay.hidden = false;
+
+  const start = performance.now();
+  const speed = Math.max(0.5, Number(state.settings.animSpeed) || 1);
+  const tumbleMs = 1500 / speed;
+  const totalMs = 3100 / speed;
+  let settled = false;
+
+  clearInterval(state.diceTimer);
+  state.diceTimer = setInterval(() => {
+    const elapsed = performance.now() - start;
+    if (!state.diceActive || elapsed >= totalMs) {
+      skipDiceRoll();
+      return;
+    }
+    if (elapsed < tumbleMs) {
+      slots.forEach((s, i) => {
+        s.die.textContent = String(1 + Math.floor(Math.random() * 20));
+        s.die.style.transform = `rotate(${Math.sin(elapsed * 0.015 + i * 2) * 24}deg)`;
+      });
+    } else if (!settled) {
+      settled = true;
+      playCue("tap");
+      heading.textContent = `${v.seats[winner]?.name || "Winner"} goes first!`;
+      slots.forEach((s, i) => {
+        s.die.textContent = String(s.val);
+        s.die.style.transform = "rotate(0deg)";
+        if (i === winner) {
+          s.slot.classList.add("winner");
+          const tag = document.createElement("div");
+          tag.className = "die-first";
+          tag.textContent = "FIRST";
+          s.slot.appendChild(tag);
+        }
+      });
+    }
+  }, 55);
+}
+
+function skipDiceRoll() {
+  clearInterval(state.diceTimer);
+  state.diceTimer = null;
+  state.diceActive = false;
+  $("dice-overlay").hidden = true;
+  if (state.view) maybeOpenRespond(state.view);
+}
+
+// ---------- Center-screen Respond flow ----------
+function maybeOpenRespond(v) {
+  if (!v.engine || state.diceActive || !$("lobby-overlay").hidden || !$("menu-overlay").hidden) {
+    closeRespond();
+    return;
+  }
+  const stack = v.stack || [];
+  const eligible =
+    v.actor === v.me &&
+    v.canRespond === true &&
+    stack.length > 0 &&
+    v.priority?.pass &&
+    !v.priority?.full &&
+    !v.paused &&
+    state.submittedSeq !== v.sequence;
+
+  if (!eligible) {
+    closeRespond();
+    return;
+  }
+  if (v.sequence < state.respondSeq || state.dismissedRespond.size > 32)
+    state.dismissedRespond.clear();
+  if (state.dismissedRespond.has(v.sequence)) {
+    closeRespond();
+    return;
+  }
+  const top = stack[0];
+  const topId = String(top.id || "");
+  if (state.respondOpen && v.sequence === state.respondSeq && topId === state.respondStackId)
+    return;
+
+  state.respondOpen = true;
+  state.respondSeq = v.sequence;
+  state.respondStackId = topId;
+  state.respondStart = performance.now();
+  state.respondPausedMs = 0;
+  state.respondPauseAt = 0;
+
+  const ctrl = typeof top.controller === "number" ? top.controller : -1;
+  const caster = ctrl >= 0 ? (v.seats[ctrl]?.name || "Opponent") : "Opponent";
+  const casterEl = $("respond-caster");
+  casterEl.style.color = ctrl >= 0 ? SEAT_COLORS[ctrl % 4] : "var(--amber)";
+  casterEl.textContent = `${caster} ${top.kind === "ability" ? "activated" : "cast"} ${stripSuffix(top.name || "spell")}`;
+
+  const wrap = $("respond-card-wrap");
+  wrap.innerHTML = "";
+  wrap.appendChild(makeCardEl(top, { zone: "stack", owner: ctrl >= 0 ? ctrl : 0 }));
+
+  const secs = Number(state.settings.respondSec) || 0;
+  $("respond-timer-wrap").hidden = secs <= 0;
+  $("respond-overlay").hidden = false;
+
+  cancelAnimationFrame(state.respondRaf);
+  const tick = () => {
+    if (!state.respondOpen) return;
+    const totalSec = Number(state.settings.respondSec) || 0;
+    const paused = !$("settings-overlay").hidden || state.historyOpen;
+    if (paused && !state.respondPauseAt) state.respondPauseAt = performance.now();
+    if (!paused && state.respondPauseAt) {
+      state.respondPausedMs += performance.now() - state.respondPauseAt;
+      state.respondPauseAt = 0;
+    }
+    if (totalSec > 0) {
+      const ref = paused ? state.respondPauseAt : performance.now();
+      const elapsed = Math.max(0, (ref - state.respondStart - state.respondPausedMs) / 1000);
+      const rem = Math.max(0, totalSec - elapsed);
+      const frac = Math.min(1, rem / totalSec);
+      const fill = $("respond-timer-fill");
+      fill.style.width = `${frac * 100}%`;
+      fill.classList.toggle("urgent", frac < 0.3);
+      $("respond-timer-label").textContent = paused ? "Timer paused" : `${rem.toFixed(1)}s remaining`;
+      if (!paused && rem <= 0) {
+        dismissRespond(true);
+        return;
+      }
+    }
+    state.respondRaf = requestAnimationFrame(tick);
+  };
+  state.respondRaf = requestAnimationFrame(tick);
+}
+
+function dismissRespond(passNow) {
+  if (state.respondSeq >= 0) state.dismissedRespond.add(state.respondSeq);
+  closeRespond();
+  if (passNow) answerPrompt(0);
+}
+
+function closeRespond() {
+  cancelAnimationFrame(state.respondRaf);
+  state.respondOpen = false;
+  $("respond-overlay").hidden = true;
+}
+
+// ---------- Menu / Auth / Polling ----------
+function setMenuMsg(text, isErr = false) {
+  const el = $("menu-msg");
+  el.textContent = text || "";
+  el.classList.toggle("error", isErr);
+}
+
+function showMenu() {
+  stopPolling();
+  state.roomId = "";
+  state.roomInvite = "";
+  state.view = null;
+  state.fullHistory = [];
+  state.seenRollRoom = "";
+  closeRespond();
+  $("lobby-overlay").hidden = true;
+  $("table").hidden = true;
+  $("settings-menu-btn").hidden = true;
+  $("floating-settings-btn").hidden = true;
+  $("menu-overlay").hidden = false;
+
+  const authed = Boolean(state.token);
+  $("auth-view").hidden = authed;
+  $("main-menu-view").hidden = !authed;
+  $("menu-signout-btn").hidden = !authed;
+  $("menu-subtitle").textContent = authed
+    ? `Signed in as ${state.user} · ${location.host}`
+    : `Sign in to ${location.host}`;
+  if (authed) {
+    refreshLobby();
+    refreshDecks();
+  }
+}
+
+async function refreshLobby() {
+  if (!state.token) return;
+  const res = await rpc({ op: "lobby" });
+  if (res.error) {
+    if (String(res.error).includes("Sign in again")) {
+      saveSession("", "");
+      showMenu();
+    }
+    setMenuMsg(res.error, true);
+    return;
+  }
+  const rooms = res.rooms || [];
+  $("resume-count").textContent = String(rooms.length);
+  const list = $("resume-list");
+  list.innerHTML = "";
+  if (!rooms.length) {
+    list.innerHTML = `<p class="muted-note">No saved games yet. Create one to start!</p>`;
+    return;
+  }
+  rooms.forEach((r) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "resume-item" + (r.paused ? " paused" : "");
+    const status = r.waitingForJoin ? "Waiting for join" : (r.paused ? "Paused" : r.status);
+    btn.innerHTML = `
+      <div>
+        <strong>${esc(r.mode)} · ${r.capacity} seats · Turn ${r.turn} · ${esc(status)}</strong>
+        <small>Players: ${esc((r.names || []).join(", "))} · Code: ${esc(r.invite || "")}</small>
+      </div>
+      <span class="bar-btn">${r.paused ? "Rejoin" : "Resume"}</span>`;
+    btn.addEventListener("click", () => enterRoom(r.room, r.invite));
+    list.appendChild(btn);
+  });
+}
+
+async function refreshDecks() {
+  if (!state.token) return;
+  const res = await rpc({ op: "decks" });
+  if (res && Array.isArray(res.decks) && res.decks.length) {
+    $("server-decks-note").textContent =
+      `Server decks (${res.decks.length}): ${res.decks.slice(0, 4).map((d) => d.name).join(", ")}`;
+  }
+}
+
+async function enterRoom(roomId, invite = "") {
+  if (invite) {
+    const j = await rpc({ op: "join", invite });
+    if (j.error) { setMenuMsg(j.error, true); return; }
+  }
+  state.roomId = roomId;
+  state.roomInvite = invite || state.roomInvite;
+  state.seenRollRoom = "";
+  state.fullHistory = [];
+  state.submittedSeq = -1;
+  state.dismissedRespond.clear();
+  $("settings-menu-btn").hidden = false;
+  startPolling();
+}
+
+function startPolling() {
+  stopPolling();
+  const poll = async () => {
+    if (!state.roomId || state.pollInFlight) return;
+    state.pollInFlight = true;
+    try {
+      const res = await rpc({ op: "view", room: state.roomId });
+      if (res && !res.error && res.seats) applyView(res);
+    } catch {}
+    state.pollInFlight = false;
+  };
+  poll();
+  state.pollTimer = setInterval(poll, 220);
+}
+
+function stopPolling() {
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+}
+
+async function leaveRoomToMenu() {
+  const room = state.roomId;
+  stopPolling();
+  if (room && state.token) {
+    rpc({ op: "leave", room }).catch(() => {});
+  }
+  showMenu();
+}
+
+// ---------- Wire UI events ----------
+function wireEvents() {
+  // Auth
+  async function handleAuth(op) {
+    unlockAudio();
+    const name = $("auth-user").value.trim();
+    const password = $("auth-pass").value;
+    const invite = $("auth-invite").value.trim();
+    if (!name || password.length < 8) {
+      setMenuMsg("Enter username and password (8+ characters).", true);
+      return;
+    }
+    const payload = { op, name, password };
+    if (op === "register") {
+      if (!invite) { setMenuMsg("Enter the Server Code from the host.", true); return; }
+      payload.invite = invite;
+    }
+    setMenuMsg(op === "register" ? "Registering..." : "Signing in...");
+    const res = await rpc(payload);
+    if (res.error) { setMenuMsg(res.error, true); return; }
+    saveSession(res.token, name);
+    $("auth-pass").value = "";
+    setMenuMsg("");
+    showMenu();
+  }
+  $("auth-form").addEventListener("submit", (e) => { e.preventDefault(); handleAuth("login"); });
+  $("register-btn").addEventListener("click", () => handleAuth("register"));
+  $("menu-signout-btn").addEventListener("click", async () => {
+    if (state.token) await rpc({ op: "logout" }).catch(() => {});
+    saveSession("", "");
+    showMenu();
+  });
+
+  // Tabs
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      const tab = btn.dataset.tab;
+      $("tab-create").hidden = tab !== "create";
+      $("tab-join").hidden = tab !== "join";
+      $("tab-resume").hidden = tab !== "resume";
+      setMenuMsg("");
+      if (tab === "resume") refreshLobby();
+    });
+  });
+
+  // Create form segments
+  document.querySelectorAll("[data-group]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      row.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      if (row.dataset.group === "mode") {
+        state.menuMode = btn.dataset.val;
+        $("humans-group").hidden = state.menuMode === "manual";
+      } else if (row.dataset.group === "seats") {
+        state.menuSeats = Number(btn.dataset.val);
+      } else if (row.dataset.group === "humans") {
+        state.menuHumans = btn.dataset.val;
+      }
+    });
+  });
+
+  $("create-game-btn").addEventListener("click", async () => {
+    unlockAudio();
+    const humans = (state.menuMode === "manual" || state.menuHumans === "all") ? state.menuSeats : 1;
+    setMenuMsg("Creating game...");
+    const res = await rpc({
+      op: "create",
+      capacity: state.menuSeats,
+      requirePresence: true,
+      expectedHumans: humans,
+      menuMode: state.menuMode,
+      useLobby: humans > 1,
+    });
+    if (res.error) { setMenuMsg(res.error, true); return; }
+    setMenuMsg("");
+    state.roomInvite = res.invite || "";
+    enterRoom(res.room, "");
+  });
+
+  $("join-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    unlockAudio();
+    const code = $("join-code-input").value.trim();
+    if (!code) return;
+    setMenuMsg("Joining...");
+    const res = await rpc({ op: "join", invite: code });
+    if (res.error) { setMenuMsg(res.error, true); return; }
+    setMenuMsg("");
+    enterRoom(res.room, code);
+  });
+
+  $("refresh-lobby-btn").addEventListener("click", refreshLobby);
+
+  // Lobby overlay
+  $("copy-invite-btn").addEventListener("click", () => {
+    const code = state.roomInvite || state.view?.invite || "";
+    if (code) navigator.clipboard?.writeText(code).catch(() => {});
+  });
+  $("lobby-start-btn").addEventListener("click", async () => {
+    $("lobby-error").textContent = "";
+    const res = await rpc({ op: "start_lobby", room: state.roomId });
+    if (res.error) $("lobby-error").textContent = res.error;
+  });
+  $("lobby-leave-btn").addEventListener("click", leaveRoomToMenu);
+
+  // D20 & Respond & Inspect & Zone
+  $("dice-overlay").addEventListener("click", skipDiceRoll);
+  $("respond-yes-btn").addEventListener("click", () => dismissRespond(false));
+  $("respond-pass-btn").addEventListener("click", () => dismissRespond(true));
+  $("inspect-overlay").addEventListener("click", () => { $("inspect-overlay").hidden = true; });
+  $("zone-close-btn").addEventListener("click", () => { $("zone-overlay").hidden = true; });
+  $("zone-overlay").addEventListener("click", (e) => {
+    if (e.target.id === "zone-overlay") $("zone-overlay").hidden = true;
+  });
+
+  // History drawer
+  const toggleHistory = () => {
+    state.historyOpen = !state.historyOpen;
+    $("history-drawer").classList.toggle("open", state.historyOpen);
+    if (state.historyOpen) renderHistory();
+  };
+  $("ticker-btn").addEventListener("click", toggleHistory);
+  $("log-btn").addEventListener("click", toggleHistory);
+  $("history-close-btn").addEventListener("click", () => {
+    state.historyOpen = false;
+    $("history-drawer").classList.remove("open");
+  });
+
+  // Settings
+  const toggleSettings = () => {
+    $("settings-overlay").hidden = !$("settings-overlay").hidden;
+  };
+  $("settings-btn").addEventListener("click", toggleSettings);
+  $("floating-settings-btn").addEventListener("click", toggleSettings);
+  $("menu-settings-btn").addEventListener("click", toggleSettings);
+  $("settings-close-btn").addEventListener("click", () => { $("settings-overlay").hidden = true; });
+  $("settings-menu-btn").addEventListener("click", () => {
+    $("settings-overlay").hidden = true;
+    leaveRoomToMenu();
+  });
+  $("settings-overlay").addEventListener("click", (e) => {
+    if (e.target.id === "settings-overlay") $("settings-overlay").hidden = true;
+  });
+  document.querySelectorAll("[data-setting]").forEach((row) => {
+    row.addEventListener("click", (e) => {
+      const btn = e.target.closest(".seg-btn");
+      if (!btn) return;
+      const key = row.dataset.setting;
+      const raw = btn.dataset.val;
+      state.settings[key] = ["motion", "oppFlip"].includes(key) ? raw : Number(raw);
+      saveSettings();
+      if (key === "botPaceMs") sendPace();
+    });
+  });
+
+  // Keyboard shortcuts (NEVER hijack typing inside input fields!)
+  window.addEventListener("keydown", (e) => {
+    const tag = e.target?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    const k = e.key.toLowerCase();
+    if (k === "o" || e.key === "F2") {
+      e.preventDefault();
+      toggleSettings();
+      return;
+    }
+    if (!$("settings-overlay").hidden) {
+      if (e.key === "Escape") $("settings-overlay").hidden = true;
+      return;
+    }
+    if (state.diceActive && (e.key === " " || e.key === "Escape")) {
+      e.preventDefault();
+      skipDiceRoll();
+      return;
+    }
+    if (state.respondOpen) {
+      if (k === "r" || e.key === "Tab" || e.key === "Escape") {
+        e.preventDefault();
+        dismissRespond(false);
+      } else if (e.key === " ") {
+        e.preventDefault();
+        dismissRespond(true);
+      }
+      return;
+    }
+    if (e.key === "Escape") {
+      if (!$("inspect-overlay").hidden) $("inspect-overlay").hidden = true;
+      else if (!$("zone-overlay").hidden) $("zone-overlay").hidden = true;
+      else if (state.historyOpen) {
+        state.historyOpen = false;
+        $("history-drawer").classList.remove("open");
+      } else if (state.browsing) {
+        state.browsing = false;
+        if (state.view) renderActionPanel(state.view);
+      }
+      return;
+    }
+    if (k === "h" && state.roomId) { toggleHistory(); return; }
+    if (k === "m") {
+      const order = ["natural", "reduced", "instant"];
+      state.settings.motion = order[(order.indexOf(state.settings.motion) + 1) % 3];
+      saveSettings();
+    }
+    if (k === "v") {
+      state.settings.volume = (Number(state.settings.volume) + 1) % 3;
+      saveSettings();
+    }
+    if (e.key === "Tab" && state.view?.engine) {
+      e.preventDefault();
+      state.browsing = !state.browsing;
+      renderActionPanel(state.view);
+    }
+    if (e.key === " " && state.view) {
+      e.preventDefault();
+      if (!state.view.engine) sendAction("pass");
+      else if (state.view.priority?.pass) answerPrompt(0);
+    }
+    if (["1", "2", "3", "4"].includes(e.key) && state.view?.engine && state.view.actor === state.view.me) {
+      const idx = Number(e.key) - 1;
+      if (state.view.prompt?.options?.[idx] !== undefined) answerPrompt(idx);
+    }
+    if (k === "d" && state.view && !state.view.engine) sendAction("draw");
+  });
+
+  // Notify server immediately on tab close so multi-human games pause cleanly.
+  window.addEventListener("pagehide", () => {
+    if (state.roomId && state.token && navigator.sendBeacon) {
+      navigator.sendBeacon(
+        "/",
+        new Blob([JSON.stringify({ v: 2, op: "leave", token: state.token, room: state.roomId })],
+          { type: "application/json" })
+      );
+    }
+  });
+}
+
+// ---------- Boot ----------
+function init() {
+  applySettingsVisuals();
+  wireEvents();
+  const saved = loadJSON(SESSION_KEY, null);
+  if (saved?.token && saved?.user) {
+    state.token = saved.token;
+    state.user = saved.user;
+  }
+  showMenu();
+}
+
+init();

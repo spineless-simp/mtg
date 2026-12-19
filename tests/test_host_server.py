@@ -107,6 +107,34 @@ class HostServerTest(unittest.TestCase):
         finally:
             server.deck_catalog_fn = None
 
+    def test_static_web_and_asset_serving_and_traversal_blocked(self):
+        import urllib.error
+        self.httpd.static_root = ROOT
+        try:
+            for path, ctype in (
+                ("/", "text/html"),
+                ("/web/styles.css", "text/css"),
+                ("/web/app.js", "application/javascript"),
+                ("/assets/table/brown_leather_Diffuse.jpg", "image/jpeg"),
+                ("/assets/audio/card-place-1.wav", "audio/wav"),
+            ):
+                with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as r:
+                    self.assertEqual(r.status, 200, path)
+                    self.assertIn(ctype, r.headers["Content-Type"])
+                    self.assertGreater(len(r.read()), 0)
+
+            for bad in (
+                "/web/../league/server.py",
+                "/../league/server.py",
+                "/assets/table/manifest.json",
+                "/league/server.py",
+            ):
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(f"http://127.0.0.1:{self.port}{bad}", timeout=5)
+                self.assertEqual(ctx.exception.code, 404, bad)
+        finally:
+            self.httpd.static_root = None
+
     def test_refuses_non_loopback_plain_http(self):
         res = subprocess.run(
             [sys.executable, "-B", str(ROOT / "ux/host_server.py"),

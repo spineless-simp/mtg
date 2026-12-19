@@ -55,7 +55,20 @@ presence = {}  # room -> {player_name: last_seen_monotonic}
 PRESENCE_TIMEOUT = 6.0
 engine_factory = None  # optional callback(state, room) set by launcher
 deck_catalog_fn = None  # optional callback() -> list of {id, name, format, source}
+static_root = None      # optional Path enabling safe GET serving of web/ and assets/
 active_providers = {}
+
+STATIC_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.png': 'image/png',
+    '.svg': 'image/svg+xml',
+    '.wav': 'audio/wav',
+    '.ico': 'image/x-icon',
+}
 provider_lock = threading.Lock()
 pending_starts = []
 
@@ -750,6 +763,41 @@ class API(BaseHTTPRequestHandler):
             if fwd:
                 return fwd.split(',', 1)[0].strip()[:64]
         return self.client_address[0]
+
+    def do_GET(self):
+        root = getattr(self.server, 'static_root', None) or static_root
+        if root is None:
+            self.send_error(404)
+            return
+        raw_path = self.path.split('?', 1)[0].split('#', 1)[0]
+        if '\x00' in raw_path or '\\' in raw_path:
+            self.send_error(400)
+            return
+        rel = 'web/index.html' if raw_path in ('/', '/index.html') else raw_path.lstrip('/')
+        if rel in ('styles.css', 'app.js', 'favicon.ico'):
+            rel = 'web/' + rel
+        if rel.startswith('web/'):
+            base = (Path(root) / 'web').resolve()
+        elif rel.startswith('assets/table/') or rel.startswith('assets/audio/'):
+            base = (Path(root) / 'assets').resolve()
+        else:
+            self.send_error(404)
+            return
+        target = (Path(root) / rel).resolve()
+        if (not target.is_relative_to(base) or not target.is_file()
+                or target.suffix.lower() not in STATIC_TYPES):
+            self.send_error(404)
+            return
+        data = target.read_bytes()
+        ctype = STATIC_TYPES[target.suffix.lower()]
+        cache = 'max-age=86400' if rel.startswith('assets/') else 'no-cache'
+        self.send_response(200)
+        self.send_header('Content-Type', ctype)
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Cache-Control', cache)
+        self.send_header('Content-Length', str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_POST(self):
         try:

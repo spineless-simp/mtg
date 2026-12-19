@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hearth</title>
+  <link rel="stylesheet" href="/web/styles.css">
+</head>
+<body class="motion-natural opp-tabletop">
+  <!-- Ambient table surface (Poly Haven rosewood & leather + warm candle glow) -->
+  <div id="table-bg" aria-hidden="true">
+    <div class="leather-inset"></div>
+    <div class="candle-glow candle-left"></div>
+    <div class="candle-glow candle-right"></div>
+    <div class="vignette"></div>
+  </div>
+
+  <!-- Live SVG targeting arrow layer (drag-to-attack / drag-to-block) -->
+  <svg id="arrow-layer" aria-hidden="true">
+    <defs>
+      <marker id="arrow-red" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#ff6b4a"/>
+      </marker>
+      <marker id="arrow-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#6fc7ff"/>
+      </marker>
+    </defs>
+    <line id="target-line" x1="0" y1="0" x2="0" y2="0" stroke="#ff6b4a" stroke-width="5" stroke-linecap="round" marker-end="url(#arrow-red)" hidden/>
+  </svg>
+
+  <!-- Floating card flight layer (cross-zone animations) -->
+  <div id="flight-layer" aria-hidden="true"></div>
+
+  <!-- Active game table -->
+  <main id="table" hidden>
+    <section id="opponents-row"></section>
+
+    <div id="center-bar">
+      <button id="ticker-btn" class="bar-ticker" title="Open full game history (H)">
+        <span class="ticker-dot"></span>
+        <span id="ticker-text">Game started</span>
+      </button>
+      <div id="phase-strip">
+        <span id="turn-badge" class="turn-badge">—</span>
+        <div id="phase-pills"></div>
+      </div>
+      <div class="bar-actions">
+        <button id="log-btn" class="bar-btn" title="History (H)">Log · 0</button>
+        <button id="settings-btn" class="bar-btn bar-btn-accent" title="Settings (O / F2)">Settings</button>
+      </div>
+    </div>
+
+    <section id="local-seat">
+      <div id="local-header" class="seat-header"></div>
+      <div id="local-body">
+        <aside id="local-hand" aria-label="Your hand"></aside>
+        <div id="local-board" class="board-mat"></div>
+        <aside id="local-rail">
+          <div id="local-zones" class="zone-grid"></div>
+          <div id="action-panel"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- Floating Settings button when focused/browsing or on menu -->
+  <button id="floating-settings-btn" class="bar-btn bar-btn-accent" hidden>Settings</button>
+
+  <!-- Auth / Main Menu Overlay -->
+  <div id="menu-overlay" class="modal-backdrop">
+    <div class="modal-card menu-card">
+      <header class="menu-header">
+        <button id="menu-signout-btn" class="ghost-btn small" hidden>Sign Out</button>
+        <h1>Hearth</h1>
+        <p id="menu-subtitle">Sign in to play online</p>
+      </header>
+
+      <!-- Auth view -->
+      <section id="auth-view">
+        <form id="auth-form" autocomplete="on">
+          <label class="field">
+            <span>Username</span>
+            <input id="auth-user" type="text" name="username" autocomplete="username" placeholder="Letters, digits, _ or -" maxlength="24" required>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input id="auth-pass" type="password" name="password" autocomplete="current-password" placeholder="8+ characters" maxlength="256" required>
+          </label>
+          <label class="field">
+            <span>Server Code <small>(only needed when registering)</small></span>
+            <input id="auth-invite" type="text" autocomplete="off" placeholder="From host server output" maxlength="128">
+          </label>
+          <div class="btn-row">
+            <button id="signin-btn" type="submit" class="primary-btn">Sign In</button>
+            <button id="register-btn" type="button" class="secondary-btn">Register</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Lobby menu (Create / Join / Resume) -->
+      <section id="main-menu-view" hidden>
+        <nav class="tab-bar">
+          <button class="tab-btn active" data-tab="create">Create</button>
+          <button class="tab-btn" data-tab="join">Join</button>
+          <button class="tab-btn" data-tab="resume">Resume (<span id="resume-count">0</span>)</button>
+        </nav>
+
+        <div id="tab-create" class="tab-panel">
+          <div class="choice-group">
+            <span class="choice-label">Game Mode</span>
+            <div class="seg-row" data-group="mode">
+              <button type="button" class="seg-btn active" data-val="starter">Starter Commander</button>
+              <button type="button" class="seg-btn" data-val="training">Training</button>
+              <button type="button" class="seg-btn" data-val="manual">Free Play</button>
+            </div>
+          </div>
+          <div class="choice-group">
+            <span class="choice-label">Table Size</span>
+            <div class="seg-row" data-group="seats">
+              <button type="button" class="seg-btn" data-val="2">2 Seats</button>
+              <button type="button" class="seg-btn" data-val="3">3 Seats</button>
+              <button type="button" class="seg-btn active" data-val="4">4 Seats</button>
+            </div>
+          </div>
+          <div class="choice-group" id="humans-group">
+            <span class="choice-label">Players</span>
+            <div class="seg-row" data-group="humans">
+              <button type="button" class="seg-btn active" data-val="1">Solo + Bots</button>
+              <button type="button" class="seg-btn" data-val="all">All Humans</button>
+            </div>
+          </div>
+          <p id="server-decks-note" class="muted-note"></p>
+          <div class="btn-row">
+            <button id="create-game-btn" type="button" class="primary-btn wide">Create &amp; Enter Table</button>
+          </div>
+        </div>
+
+        <div id="tab-join" class="tab-panel" hidden>
+          <form id="join-form">
+            <label class="field">
+              <span>Invite Code</span>
+              <input id="join-code-input" type="text" autocomplete="off" placeholder="Paste invite code from host" maxlength="32" required>
+            </label>
+            <div class="btn-row">
+              <button type="submit" class="primary-btn wide">Join Table</button>
+            </div>
+            <p class="muted-note">Only original players can rejoin a started game.</p>
+          </form>
+        </div>
+
+        <div id="tab-resume" class="tab-panel" hidden>
+          <div class="resume-head">
+            <span>Saved Games</span>
+            <button id="refresh-lobby-btn" type="button" class="ghost-btn small">Refresh</button>
+          </div>
+          <div id="resume-list" class="resume-list"></div>
+        </div>
+      </section>
+
+      <p id="menu-msg" class="menu-msg"></p>
+      <footer class="menu-footer">
+        <button id="menu-settings-btn" type="button" class="ghost-btn">Settings</button>
+        <span class="footer-note">Unofficial Fan Content · Art via Scryfall</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Pre-game & Resume Lobby Overlay -->
+  <div id="lobby-overlay" class="modal-backdrop" hidden>
+    <div class="modal-card lobby-card">
+      <h2 id="lobby-title">Game Lobby</h2>
+      <div id="lobby-roster" class="roster-list"></div>
+      <p id="lobby-status" class="lobby-status"></p>
+      <div class="invite-box">
+        <span>Invite Code</span>
+        <code id="lobby-invite">—</code>
+        <button id="copy-invite-btn" type="button" class="secondary-btn small">Copy</button>
+      </div>
+      <p id="lobby-note" class="muted-note"></p>
+      <p id="lobby-error" class="menu-msg error"></p>
+      <div class="btn-row">
+        <button id="lobby-start-btn" type="button" class="primary-btn">Waiting...</button>
+        <button id="lobby-leave-btn" type="button" class="secondary-btn">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Animated D20 Turn-Order Roll Overlay -->
+  <div id="dice-overlay" class="modal-backdrop" hidden>
+    <div class="dice-stage">
+      <h2 id="dice-heading">Rolling D20 for Turn Order</h2>
+      <div id="dice-row" class="dice-row"></div>
+      <p class="muted-note">Click or press Space to skip</p>
+    </div>
+  </div>
+
+  <!-- Center-Screen Respond Flow Overlay -->
+  <div id="respond-overlay" class="modal-backdrop" hidden>
+    <div class="respond-stage">
+      <p id="respond-caster" class="respond-caster"></p>
+      <h2>Respond?</h2>
+      <div id="respond-card-wrap" class="respond-card-wrap"></div>
+      <div id="respond-timer-wrap" class="respond-timer-wrap">
+        <div class="timer-track"><div id="respond-timer-fill" class="timer-fill"></div></div>
+        <span id="respond-timer-label">5.0s remaining</span>
+      </div>
+      <div class="btn-row">
+        <button id="respond-yes-btn" type="button" class="primary-btn">Respond (R)</button>
+        <button id="respond-pass-btn" type="button" class="secondary-btn">Pass (Space)</button>
+      </div>
+      <p class="muted-note">R to Respond · Space to Pass · O Settings</p>
+    </div>
+  </div>
+
+  <!-- Card Inspection Lightbox -->
+  <div id="inspect-overlay" class="modal-backdrop" hidden>
+    <div class="inspect-stage">
+      <div id="inspect-card-wrap"></div>
+      <p id="inspect-meta" class="inspect-meta"></p>
+      <p class="muted-note">Click or Esc to close</p>
+    </div>
+  </div>
+
+  <!-- Zone Browser Overlay (Command / Graveyard / Exile) -->
+  <div id="zone-overlay" class="modal-backdrop" hidden>
+    <div class="modal-card zone-card">
+      <header class="zone-header">
+        <h2 id="zone-title">Zone</h2>
+        <button id="zone-close-btn" type="button" class="ghost-btn small">Close (Esc)</button>
+      </header>
+      <div id="zone-grid-view" class="zone-grid-view"></div>
+    </div>
+  </div>
+
+  <!-- Slide-out Full Game History Drawer -->
+  <aside id="history-drawer" aria-label="Game history">
+    <header class="drawer-header">
+      <h2>Game History</h2>
+      <span id="history-count" class="muted-note">0 events</span>
+      <button id="history-close-btn" type="button" class="ghost-btn small">×</button>
+    </header>
+    <div id="history-list" class="history-list"></div>
+    <footer class="drawer-footer">Live updates · H / Esc closes</footer>
+  </aside>
+
+  <!-- Settings Modal -->
+  <div id="settings-overlay" class="modal-backdrop" hidden>
+    <div class="modal-card settings-card">
+      <h2>Settings</h2>
+      <div class="setting-row">
+        <span>Animation speed</span>
+        <div class="seg-row" data-setting="animSpeed">
+          <button type="button" class="seg-btn" data-val="0.5">0.5×</button>
+          <button type="button" class="seg-btn" data-val="0.75">0.75×</button>
+          <button type="button" class="seg-btn" data-val="1">1×</button>
+          <button type="button" class="seg-btn" data-val="1.5">1.5×</button>
+          <button type="button" class="seg-btn" data-val="2">2×</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>Motion style</span>
+        <div class="seg-row" data-setting="motion">
+          <button type="button" class="seg-btn" data-val="natural">Natural</button>
+          <button type="button" class="seg-btn" data-val="reduced">Reduced</button>
+          <button type="button" class="seg-btn" data-val="instant">Instant</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>Turn speed</span>
+        <div class="seg-row" data-setting="botPaceMs">
+          <button type="button" class="seg-btn" data-val="0">Instant</button>
+          <button type="button" class="seg-btn" data-val="200">Fast</button>
+          <button type="button" class="seg-btn" data-val="750">Normal</button>
+          <button type="button" class="seg-btn" data-val="1400">Relaxed</button>
+          <button type="button" class="seg-btn" data-val="2400">Slow</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>Audio volume</span>
+        <div class="seg-row" data-setting="volume">
+          <button type="button" class="seg-btn" data-val="0">Mute</button>
+          <button type="button" class="seg-btn" data-val="1">Normal</button>
+          <button type="button" class="seg-btn" data-val="2">High</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>Respond timer</span>
+        <div class="seg-row" data-setting="respondSec">
+          <button type="button" class="seg-btn" data-val="0">Off</button>
+          <button type="button" class="seg-btn" data-val="3">3s</button>
+          <button type="button" class="seg-btn" data-val="5">5s</button>
+          <button type="button" class="seg-btn" data-val="8">8s</button>
+          <button type="button" class="seg-btn" data-val="12">12s</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <span>Opponent mats</span>
+        <div class="seg-row" data-setting="oppFlip">
+          <button type="button" class="seg-btn" data-val="tabletop">Tabletop</button>
+          <button type="button" class="seg-btn" data-val="upright">Upright</button>
+        </div>
+      </div>
+      <p class="muted-note">O / F2 Settings · M Motion · V Volume · H History · Esc Close</p>
+      <div class="btn-row">
+        <button id="settings-menu-btn" type="button" class="secondary-btn" hidden>Main Menu</button>
+        <button id="settings-close-btn" type="button" class="primary-btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/web/app.js"></script>
+</body>
+</html>

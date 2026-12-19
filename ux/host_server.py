@@ -94,6 +94,7 @@ def main():
     server.PRESENCE_TIMEOUT = max(4.0, args.presence_timeout)
     server.engine_factory = make_engine_factory(folder, args.starter_decks)
     server.deck_catalog_fn = lambda: list_decks(folder, args.starter_decks)
+    server.static_root = ROOT
     (folder / "decks").mkdir(parents=True, exist_ok=True)
 
     httpd = server.Server((args.host, args.port), server.API)
@@ -118,7 +119,7 @@ def main():
     print(f"Server decks dir:  {folder / 'decks'}", flush=True)
     if not args.tls and is_loopback:
         print(f"Tailscale Funnel:  tailscale funnel --bg {httpd.server_port}", flush=True)
-    print("Friends connect with: hearth  (built-in default server; no CLI flags or Tailscale needed)", flush=True)
+    print("Friends connect in any browser at your Tailscale Funnel URL (no install, Tailscale, Java, or XMage needed)", flush=True)
 
     try:
         httpd.serve_forever()
