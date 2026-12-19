@@ -269,6 +269,34 @@
     </div>
   </div>
 
+  <!-- Center-Screen Library / Graveyard Search Pile Overlay -->
+  <div id="search-overlay" class="modal-backdrop" hidden>
+    <div class="search-stage">
+      <h2 id="search-heading">Search Library</h2>
+      <p id="search-subtitle" class="ability-subtitle"></p>
+      <div class="search-body">
+        <button id="search-pile-btn" type="button" class="search-pile" title="Click to shuffle to the next matching card">
+          <div class="pile-layer pile-l3"></div>
+          <div class="pile-layer pile-l2"></div>
+          <div class="pile-layer pile-l1">
+            <span id="search-pile-count" class="pile-count">0</span>
+            <span class="pile-hint">Click to shuffle</span>
+          </div>
+        </button>
+        <div class="search-reveal-col">
+          <div id="search-card-wrap" class="search-card-wrap"></div>
+          <p id="search-index-label" class="muted-note">Click the pile to reveal the first matching card</p>
+          <div class="btn-row">
+            <button id="search-pick-btn" type="button" class="primary-btn" disabled>Pick This Card</button>
+            <button id="search-next-btn" type="button" class="secondary-btn">Next Match</button>
+            <button id="search-cancel-btn" type="button" class="ghost-btn" hidden>Cancel</button>
+          </div>
+        </div>
+      </div>
+      <p class="muted-note">Click pile or Space: next match · Enter: pick · Esc: cancel</p>
+    </div>
+  </div>
+
   <!-- Card Inspection Lightbox -->
   <div id="inspect-overlay" class="modal-backdrop" hidden>
     <div class="inspect-stage">

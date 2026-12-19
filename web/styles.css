@@ -1791,6 +1791,120 @@ body.motion-instant .ability-card-wrap .card {
 .deck-row.commander { background: rgba(247, 205, 130, 0.16); color: var(--amber); font-weight: 700; }
 .deck-row-cnt { color: var(--amber); font-weight: 700; flex-shrink: 0; }
 
+/* Center-screen Search Library / Graveyard pile overlay */
+.search-stage {
+  text-align: center;
+  width: min(760px, 94vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.search-stage h2 {
+  font-size: 30px;
+  color: var(--amber);
+}
+.search-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 42px;
+  flex-wrap: wrap;
+  margin: 12px 0 8px;
+}
+.search-pile {
+  position: relative;
+  width: 204px;
+  height: 284px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+.search-pile:hover { transform: translateY(-4px) scale(1.03); }
+.search-pile.shuffling {
+  animation: pile-shuffle 0.34s ease;
+}
+@keyframes pile-shuffle {
+  0% { transform: rotate(0deg) scale(1); }
+  25% { transform: rotate(-6deg) translateX(-10px) scale(1.04); }
+  55% { transform: rotate(5deg) translateX(10px) scale(1.04); }
+  80% { transform: rotate(-2deg) scale(1.02); }
+  100% { transform: rotate(0deg) scale(1); }
+}
+.pile-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  border: 2px solid #c9a76a;
+  background: radial-gradient(circle at center, #3e2d1d 0%, #1b140d 74%);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.72);
+}
+.pile-l3 { transform: translate(-10px, 10px) rotate(-3deg); opacity: 0.7; }
+.pile-l2 { transform: translate(-5px, 5px) rotate(-1.5deg); opacity: 0.86; }
+.pile-l1 {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 2px rgba(247, 205, 130, 0.35), 0 18px 36px rgba(0, 0, 0, 0.82);
+}
+.pile-count {
+  font-size: 46px;
+  font-weight: 800;
+  color: var(--amber);
+  line-height: 1;
+}
+.pile-hint {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--paper);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.search-reveal-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  min-width: 260px;
+}
+.search-card-wrap {
+  width: 248px;
+  min-height: 345px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.search-card-wrap .card {
+  width: 248px;
+  height: auto;
+  aspect-ratio: 672 / 936;
+  max-height: 46vh;
+  max-width: none;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.78), 0 0 34px rgba(247, 205, 130, 0.32), 0 18px 40px rgba(0, 0, 0, 0.85);
+  animation: card-float-glow 2.8s ease-in-out infinite;
+  cursor: default;
+}
+.search-placeholder {
+  width: 248px;
+  aspect-ratio: 672 / 936;
+  border-radius: 10px;
+  border: 2px dashed rgba(247, 205, 130, 0.42);
+  background: rgba(16, 13, 9, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 /* History Drawer */
 #history-drawer {
   position: fixed;

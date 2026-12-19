@@ -94,6 +94,12 @@ const state = {
   // Ability / Mode modal
   abilityOpen: false,
   abilitySeq: -1,
+  // Search pile modal
+  searchOpen: false,
+  searchSeq: -1,
+  searchMatches: [],
+  searchCancelIdx: -1,
+  searchIdx: -1,
   // Visual diff positions for flights
   prevRects: new Map(),
   prevHandCounts: new Map(),
@@ -761,6 +767,9 @@ function applyView(v) {
     syncWaitTimer(null);
     closeRespond();
     closeAbilityModal();
+    closeSearchModal();
+    const cp = $("center-prompt");
+    if (cp) { cp.innerHTML = ""; cp.hidden = true; }
     const lkey = buildLobbyKey(v);
     if (lkey !== state.lastLobbyKey) {
       state.lastLobbyKey = lkey;
@@ -770,8 +779,6 @@ function applyView(v) {
     return;
   }
   state.lastLobbyKey = "";
-  const cp = $("center-prompt");
-  if (cp) { cp.innerHTML = ""; cp.hidden = true; }
   $("lobby-overlay").hidden = true;
 
   const seats = v.seats || [];
@@ -806,6 +813,8 @@ function applyView(v) {
   maybeStartDiceRoll(v);
   const wasAbility = state.abilityOpen;
   const wasRespond = state.respondOpen;
+  const wasSearch = state.searchOpen;
+  maybeOpenSearchModal(v);
   maybeOpenAbilityModal(v);
   maybeOpenRespond(v);
 
@@ -826,7 +835,7 @@ function applyView(v) {
     launchFlights(prevRects, nextRects, prevHands, v);
     animateTapChanges(prevTapped);
     state.prevRects = nextRects;
-  } else if (wasAbility !== state.abilityOpen || wasRespond !== state.respondOpen) {
+  } else if (wasAbility !== state.abilityOpen || wasRespond !== state.respondOpen || wasSearch !== state.searchOpen) {
     renderActionPanel(v);
   }
 }
@@ -1215,7 +1224,7 @@ function renderActionPanel(v) {
   phEl.textContent = phase;
   panel.appendChild(phEl);
 
-  const modalBlocking = Boolean(state.abilityOpen || state.respondOpen || state.diceActive);
+  const modalBlocking = Boolean(state.abilityOpen || state.respondOpen || state.searchOpen || state.diceActive);
 
   if (!v.engine) {
     const q = document.createElement("div");
@@ -2016,6 +2025,95 @@ function closeAbilityModal() {
   }
 }
 
+// ---------- Center-screen Search Library / Graveyard pile ----------
+function isSearchPrompt(prompt) {
+  if (!prompt || prompt.type !== "PICK_TARGET") return false;
+  const m = String(prompt.message || "").toLowerCase();
+  return m.includes("search") && (m.includes("library") || m.includes("deck") || m.includes("graveyard"));
+}
+
+function maybeOpenSearchModal(v) {
+  const prompt = v?.prompt;
+  const eligible = Boolean(
+    v && v.engine && !state.diceActive &&
+    $("lobby-overlay").hidden && $("menu-overlay").hidden &&
+    !v.paused && v.actor === v.me &&
+    isSearchPrompt(prompt) &&
+    Array.isArray(prompt.options) && prompt.options.length > 0 &&
+    state.submittedSeq !== v.sequence
+  );
+  if (!eligible) {
+    closeSearchModal();
+    return;
+  }
+  if (state.searchOpen && state.searchSeq === v.sequence) return;
+
+  const matches = [];
+  let cancelIdx = -1;
+  prompt.options.forEach((raw, idx) => {
+    const low = String(raw || "").toLowerCase();
+    if (low === "cancel" || low === "done / cancel" || low === "cancel payment") {
+      cancelIdx = idx;
+    } else {
+      matches.push({ idx, raw, name: stripSuffix(raw).trim(), id: (prompt.links || [])[idx] || "" });
+    }
+  });
+
+  state.searchOpen = true;
+  state.searchSeq = v.sequence;
+  state.searchMatches = matches;
+  state.searchCancelIdx = cancelIdx;
+  state.searchIdx = -1;
+  closeRespond();
+  closeAbilityModal();
+  const cp = $("center-prompt");
+  if (cp) cp.hidden = true;
+
+  const lowMsg = String(prompt.message || "").toLowerCase();
+  $("search-heading").textContent = lowMsg.includes("graveyard") ? "Search Graveyard" : "Search Library";
+  $("search-subtitle").textContent = promptSubtitleFor(prompt, v);
+  $("search-pile-count").textContent = String(matches.length);
+  $("search-card-wrap").innerHTML = `<div class="search-placeholder">${matches.length ? `Click the pile to shuffle through ${matches.length} matching card${matches.length === 1 ? "" : "s"}` : "No matching cards found"}</div>`;
+  $("search-index-label").textContent = matches.length ? `0 / ${matches.length} revealed` : "Click Cancel / Done to continue";
+  $("search-pick-btn").disabled = true;
+  $("search-next-btn").disabled = matches.length === 0;
+  const cancelBtn = $("search-cancel-btn");
+  if (cancelBtn) {
+    cancelBtn.hidden = cancelIdx < 0;
+    cancelBtn.textContent = cancelIdx >= 0 ? cleanOptionText(prompt.options[cancelIdx]) : "Cancel";
+  }
+  $("search-overlay").hidden = false;
+}
+
+function advanceSearchPile() {
+  if (!state.searchOpen || !state.searchMatches.length) return;
+  playCue("shuffle");
+  const pileBtn = $("search-pile-btn");
+  if (pileBtn) {
+    pileBtn.classList.remove("shuffling");
+    void pileBtn.offsetWidth;
+    pileBtn.classList.add("shuffling");
+  }
+  state.searchIdx = (state.searchIdx + 1) % state.searchMatches.length;
+  const cur = state.searchMatches[state.searchIdx];
+  const wrap = $("search-card-wrap");
+  wrap.innerHTML = "";
+  const el = makeCardEl({ id: cur.id, name: cur.name, type: "" }, { zone: "command", owner: state.view?.me || 0, showTip: false });
+  wrap.appendChild(el);
+  $("search-index-label").textContent = `${state.searchIdx + 1} / ${state.searchMatches.length} · ${cur.name}`;
+  $("search-pick-btn").disabled = false;
+}
+
+function closeSearchModal() {
+  state.searchOpen = false;
+  state.searchSeq = -1;
+  state.searchMatches = [];
+  state.searchCancelIdx = -1;
+  state.searchIdx = -1;
+  const ov = $("search-overlay");
+  if (ov) ov.hidden = true;
+}
+
 // ---------- Menu / Auth / Polling ----------
 function setMenuMsg(text, isErr = false) {
   const el = $("menu-msg");
@@ -2038,6 +2136,7 @@ function showMenu() {
   state.fullHistory = [];
   closeRespond();
   closeAbilityModal();
+  closeSearchModal();
   const cp = $("center-prompt");
   if (cp) { cp.innerHTML = ""; cp.hidden = true; }
   $("lobby-overlay").hidden = true;
@@ -2395,6 +2494,22 @@ function wireEvents() {
   $("dice-overlay").addEventListener("click", skipDiceRoll);
   $("respond-yes-btn").addEventListener("click", () => dismissRespond(false));
   $("respond-pass-btn").addEventListener("click", () => dismissRespond(true));
+  $("search-pile-btn")?.addEventListener("click", advanceSearchPile);
+  $("search-next-btn")?.addEventListener("click", advanceSearchPile);
+  $("search-pick-btn")?.addEventListener("click", () => {
+    if (state.searchIdx >= 0 && state.searchMatches[state.searchIdx]) {
+      const optIdx = state.searchMatches[state.searchIdx].idx;
+      closeSearchModal();
+      answerPrompt(optIdx);
+    }
+  });
+  $("search-cancel-btn")?.addEventListener("click", () => {
+    if (state.searchCancelIdx >= 0) {
+      const cIdx = state.searchCancelIdx;
+      closeSearchModal();
+      answerPrompt(cIdx);
+    }
+  });
   $("ability-peek-btn")?.addEventListener("click", () => {
     const ov = $("ability-overlay");
     ov.classList.toggle("peeking");
@@ -2482,6 +2597,23 @@ function wireEvents() {
     if (state.diceActive && (e.key === " " || e.key === "Escape")) {
       e.preventDefault();
       skipDiceRoll();
+      return;
+    }
+    if (state.searchOpen) {
+      if (e.key === " " || e.key === "ArrowRight") {
+        e.preventDefault();
+        advanceSearchPile();
+      } else if (e.key === "Enter" && state.searchIdx >= 0 && state.searchMatches[state.searchIdx]) {
+        e.preventDefault();
+        const optIdx = state.searchMatches[state.searchIdx].idx;
+        closeSearchModal();
+        answerPrompt(optIdx);
+      } else if (e.key === "Escape" && state.searchCancelIdx >= 0) {
+        e.preventDefault();
+        const cIdx = state.searchCancelIdx;
+        closeSearchModal();
+        answerPrompt(cIdx);
+      }
       return;
     }
     if (state.abilityOpen && state.view?.prompt?.options) {
