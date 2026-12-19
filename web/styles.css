@@ -1236,8 +1236,94 @@ body.opp-tabletop #opponents-row .pending-stack {
 }
 .respond-card-wrap .card {
   width: min(280px, 60vw);
+  height: auto;
+  max-height: 46vh;
+  max-width: none;
   border-color: var(--amber);
   box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.8), 0 0 38px rgba(247, 205, 130, 0.35), 0 20px 44px rgba(0, 0, 0, 0.85);
+}
+
+/* Center-screen Choose Ability / Mode overlay */
+.ability-stage {
+  text-align: center;
+  width: min(520px, 92vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.ability-stage h2 {
+  font-size: 30px;
+  color: var(--amber);
+  margin-bottom: 4px;
+}
+.ability-subtitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--paper);
+  margin-bottom: 14px;
+}
+.ability-card-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+.ability-card-wrap .card {
+  width: min(220px, 48vw);
+  height: auto;
+  max-height: 34vh;
+  max-width: none;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(247, 205, 130, 0.78), 0 0 34px rgba(247, 205, 130, 0.32), 0 18px 40px rgba(0, 0, 0, 0.85);
+  cursor: default;
+}
+.ability-options {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.ability-opt-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 16px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(247, 205, 130, 0.55);
+  background: rgba(34, 28, 20, 0.96);
+  color: var(--paper);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease;
+}
+.ability-opt-btn:hover {
+  border-color: var(--amber);
+  background: #4b391e;
+  color: #fff;
+  transform: translateY(-1px);
+}
+.ability-opt-btn.cancel {
+  justify-content: center;
+  border-color: rgba(217, 189, 132, 0.3);
+  background: rgba(22, 18, 14, 0.9);
+  color: var(--muted);
+  font-size: 14px;
+}
+.ability-opt-btn.cancel:hover {
+  color: #fff;
+  border-color: rgba(247, 205, 130, 0.55);
+  background: rgba(45, 36, 26, 0.95);
+}
+.ability-opt-btn .opt-key {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 .respond-timer-wrap {
   display: flex;
@@ -1269,6 +1355,9 @@ body.opp-tabletop #opponents-row .pending-stack {
 .inspect-stage { text-align: center; }
 #inspect-card-wrap .card {
   width: min(390px, 75vw);
+  height: auto;
+  max-height: 70vh;
+  max-width: none;
   margin: 0 auto;
   border-color: var(--amber);
   cursor: default;
@@ -1291,7 +1380,12 @@ body.opp-tabletop #opponents-row .pending-stack {
   overflow-y: auto;
   padding: 6px;
 }
-.zone-grid-view .card { width: 132px; }
+.zone-grid-view .card {
+  width: 132px;
+  height: auto;
+  max-height: none;
+  max-width: none;
+}
 
 /* History Drawer */
 #history-drawer {

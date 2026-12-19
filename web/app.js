@@ -84,6 +84,9 @@ const state = {
   respondPauseAt: 0,
   respondTimer: null,
   dismissedRespond: new Set(),
+  // Ability / Mode modal
+  abilityOpen: false,
+  abilitySeq: -1,
   // Visual diff positions for flights
   prevRects: new Map(),
   prevHandCounts: new Map(),
@@ -620,6 +623,7 @@ function applyView(v) {
     state.lastRenderKey = "";
     syncWaitTimer(null);
     closeRespond();
+    closeAbilityModal();
     const lkey = buildLobbyKey(v);
     if (lkey !== state.lastLobbyKey) {
       state.lastLobbyKey = lkey;
@@ -677,6 +681,7 @@ function applyView(v) {
 
   syncWaitTimer(v);
   maybeStartDiceRoll(v);
+  maybeOpenAbilityModal(v);
   maybeOpenRespond(v);
 }
 
@@ -1523,6 +1528,94 @@ function closeRespond() {
   $("respond-overlay").hidden = true;
 }
 
+// ---------- Center-screen Choose Ability / Mode modal ----------
+const ABILITY_PROMPT_TYPES = new Set(["CHOOSE_ABILITY", "PICK_ABILITY", "CHOOSE_MODE"]);
+
+function findSourceCardForAbility(v, prompt) {
+  if (!v || !prompt || !Array.isArray(prompt.options)) return null;
+  const firstOpt = prompt.options.find((o) => o && o !== "Cancel" && o.includes(" · "));
+  const name = firstOpt ? stripSuffix(firstOpt).trim() : "";
+  if (!name) return null;
+  const mySeat = v.seats?.[v.me] || {};
+  const pools = [
+    [mySeat.board, "board", v.me],
+    [mySeat.command, "command", v.me],
+    [v.hand, "hand", v.me],
+    [v.stack, "stack", v.me],
+    [mySeat.discard, "discard", v.me],
+  ];
+  for (const [arr, zone, owner] of pools) {
+    if (!Array.isArray(arr)) continue;
+    const hit = arr.find((c) => stripSuffix(c?.name || "").trim() === name);
+    if (hit) return { obj: hit, zone, owner };
+  }
+  return null;
+}
+
+function maybeOpenAbilityModal(v) {
+  const prompt = v?.prompt;
+  const eligible = Boolean(
+    v && v.engine && !state.diceActive &&
+    $("lobby-overlay").hidden && $("menu-overlay").hidden &&
+    !v.paused && v.actor === v.me &&
+    prompt && ABILITY_PROMPT_TYPES.has(prompt.type) &&
+    Array.isArray(prompt.options) && prompt.options.length > 0 &&
+    state.submittedSeq !== v.sequence
+  );
+  if (!eligible) {
+    closeAbilityModal();
+    return;
+  }
+  if (state.abilityOpen && state.abilitySeq === v.sequence) return;
+  state.abilityOpen = true;
+  state.abilitySeq = v.sequence;
+  closeRespond();
+
+  const isMode = prompt.type === "CHOOSE_MODE";
+  $("ability-heading").textContent = isMode ? "Choose Mode" : "Choose Ability";
+  $("ability-subtitle").textContent = friendlyQuestion(prompt, v) || "";
+
+  const src = findSourceCardForAbility(v, prompt);
+  const cardWrap = $("ability-card-wrap");
+  cardWrap.innerHTML = "";
+  if (src) {
+    cardWrap.appendChild(makeCardEl(src.obj, { zone: src.zone, owner: src.owner }));
+    cardWrap.hidden = false;
+  } else {
+    cardWrap.hidden = true;
+  }
+
+  const optsEl = $("ability-options");
+  optsEl.innerHTML = "";
+  const srcName = src ? stripSuffix(src.obj?.name || "").trim() : "";
+  prompt.options.forEach((raw, idx) => {
+    const isCancel = raw === "Cancel";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ability-opt-btn" + (isCancel ? " cancel" : "");
+    let label = cleanOptionText(raw);
+    if (srcName && label.startsWith(`${srcName} — `)) {
+      label = label.slice(srcName.length + 3);
+    }
+    btn.innerHTML = isCancel
+      ? esc(label)
+      : `<span class="opt-key">${idx + 1}</span><span>${esc(label)}</span>`;
+    btn.addEventListener("click", () => {
+      closeAbilityModal();
+      answerPrompt(idx);
+    });
+    optsEl.appendChild(btn);
+  });
+
+  $("ability-overlay").hidden = false;
+}
+
+function closeAbilityModal() {
+  state.abilityOpen = false;
+  state.abilitySeq = -1;
+  $("ability-overlay").hidden = true;
+}
+
 // ---------- Menu / Auth / Polling ----------
 function setMenuMsg(text, isErr = false) {
   const el = $("menu-msg");
@@ -1544,6 +1637,7 @@ function showMenu() {
   state.fullHistory = [];
   state.seenRollRoom = "";
   closeRespond();
+  closeAbilityModal();
   $("lobby-overlay").hidden = true;
   $("table").hidden = true;
   $("settings-menu-btn").hidden = true;
@@ -1880,6 +1974,28 @@ function wireEvents() {
     if (state.diceActive && (e.key === " " || e.key === "Escape")) {
       e.preventDefault();
       skipDiceRoll();
+      return;
+    }
+    if (state.abilityOpen && state.view?.prompt?.options) {
+      const opts = state.view.prompt.options;
+      if (e.key === "Escape") {
+        const cancelIdx = opts.lastIndexOf("Cancel");
+        if (cancelIdx >= 0) {
+          e.preventDefault();
+          closeAbilityModal();
+          answerPrompt(cancelIdx);
+        }
+        return;
+      }
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        if (opts[idx] !== undefined) {
+          e.preventDefault();
+          closeAbilityModal();
+          answerPrompt(idx);
+        }
+        return;
+      }
       return;
     }
     if (state.respondOpen) {
