@@ -1221,6 +1221,7 @@ function renderActionPanel(v) {
     hdr.classList.remove("targetable-seat");
     hdr.onclick = null;
   });
+  document.querySelectorAll(".card.choice-hover").forEach((c) => c.classList.remove("choice-hover"));
 
   const phase = PHASE_NAMES[v.phase] || v.phase || "Free play";
   const phEl = document.createElement("div");
@@ -1330,25 +1331,106 @@ function renderActionPanel(v) {
     bar.appendChild(lbl);
   }
 
-  const row = document.createElement("div");
-  row.className = "cp-buttons";
-  const count = passing && !state.browsing ? 1 : prompt.options.length;
-  for (let i = 0; i < count; i++) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "opt-btn" + ((passing || prompt.options[i] === "Done") && i === 0 ? " primary" : "");
-    const label = friendlyOption(prompt.options[i], prompt, v, i);
-    btn.innerHTML = (passing && i === 0)
-      ? esc(label)
-      : `<span class="opt-key">${i + 1}</span><span>${esc(label)}</span>`;
-    btn.addEventListener("click", () => answerPrompt(i));
-    row.appendChild(btn);
-  }
-  bar.appendChild(row);
-
   const hint = document.createElement("div");
   hint.className = "cp-hint";
-  hint.textContent = passing ? "Space: advance · Tab: all choices" : "1–4: pick · Click cards directly";
+
+  if (passing && state.browsing && prompt.options.length > 1) {
+    // Primary advance button stays pinned at top; remaining choices are grouped by action category.
+    const topRow = document.createElement("div");
+    topRow.className = "cp-buttons";
+    const advBtn = document.createElement("button");
+    advBtn.type = "button";
+    advBtn.className = "opt-btn primary";
+    advBtn.textContent = friendlyOption(prompt.options[0], prompt, v, 0);
+    advBtn.addEventListener("click", () => answerPrompt(0));
+    topRow.appendChild(advBtn);
+    bar.appendChild(topRow);
+
+    const mySeat = v.seats?.[v.me] || {};
+    const handById = new Map((v.hand || []).map((c) => [String(c.id), c]));
+    const boardById = new Map((mySeat.board || []).map((c) => [String(c.id), c]));
+    const cmdById = new Map((mySeat.command || []).map((c) => [String(c.id), c]));
+    const links = Array.isArray(prompt.links) ? prompt.links : [];
+
+    const groups = [
+      { key: "land", label: "Play Land", items: [] },
+      { key: "cast", label: "Cast Spell", items: [] },
+      { key: "mana", label: "Tap / Mana", items: [] },
+      { key: "ability", label: "Activate", items: [] },
+      { key: "other", label: "Other", items: [] },
+    ];
+    const byKey = Object.fromEntries(groups.map((g) => [g.key, g]));
+
+    for (let i = 1; i < prompt.options.length; i++) {
+      const raw = String(prompt.options[i] || "");
+      const link = String(links[i] || "");
+      let cat = "other";
+      if (raw.startsWith("Untap ")) {
+        cat = "mana";
+      } else if (handById.has(link)) {
+        cat = String(handById.get(link).type || "").includes("Land") ? "land" : "cast";
+      } else if (cmdById.has(link)) {
+        cat = "cast";
+      } else if (boardById.has(link)) {
+        cat = String(boardById.get(link).type || "").includes("Land") ? "mana" : "ability";
+      }
+      byKey[cat].items.push({ idx: i, raw, link });
+    }
+
+    const groupsWrap = document.createElement("div");
+    groupsWrap.className = "cp-groups";
+    groups.forEach((g) => {
+      if (!g.items.length) return;
+      const sec = document.createElement("div");
+      sec.className = `cp-group cp-group-${g.key}`;
+      const glbl = document.createElement("div");
+      glbl.className = "cp-group-label";
+      glbl.textContent = g.label;
+      sec.appendChild(glbl);
+      const grow = document.createElement("div");
+      grow.className = "cp-group-items";
+      g.items.forEach(({ idx, raw, link }) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "opt-btn";
+        const label = friendlyOption(raw, prompt, v, idx);
+        btn.innerHTML = `<span class="opt-key">${idx + 1}</span><span>${esc(label)}</span>`;
+        btn.addEventListener("click", () => answerPrompt(idx));
+        if (link) {
+          const setHover = (on) => {
+            document.querySelectorAll(`[data-card-key$="/${CSS.escape(link)}"]`).forEach((c) => {
+              c.classList.toggle("choice-hover", on);
+            });
+          };
+          btn.addEventListener("pointerenter", () => setHover(true));
+          btn.addEventListener("pointerleave", () => setHover(false));
+        }
+        grow.appendChild(btn);
+      });
+      sec.appendChild(grow);
+      groupsWrap.appendChild(sec);
+    });
+    bar.appendChild(groupsWrap);
+    hint.textContent = "Space: advance · Tab: hide choices · Hover to highlight card";
+  } else {
+    const row = document.createElement("div");
+    row.className = "cp-buttons";
+    const count = passing && !state.browsing ? 1 : prompt.options.length;
+    for (let i = 0; i < count; i++) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "opt-btn" + ((passing || prompt.options[i] === "Done") && i === 0 ? " primary" : "");
+      const label = friendlyOption(prompt.options[i], prompt, v, i);
+      btn.innerHTML = (passing && i === 0)
+        ? esc(label)
+        : `<span class="opt-key">${i + 1}</span><span>${esc(label)}</span>`;
+      btn.addEventListener("click", () => answerPrompt(i));
+      row.appendChild(btn);
+    }
+    bar.appendChild(row);
+    hint.textContent = passing ? "Space: advance · Tab: all choices" : "1–4: pick · Click cards directly";
+  }
+
   bar.appendChild(hint);
 
   cp.appendChild(bar);

@@ -998,6 +998,49 @@ body.opp-tabletop #opponents-row .pending-stack {
   color: var(--muted);
   letter-spacing: 0.03em;
 }
+.cp-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-top: 4px;
+  border-top: 1px solid rgba(247, 205, 130, 0.22);
+}
+.cp-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cp-group-label {
+  width: 74px;
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--amber);
+  text-align: right;
+}
+.cp-group-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.cp-group-items .opt-btn {
+  width: auto;
+  min-width: 0;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.card.choice-hover {
+  z-index: 45 !important;
+  border-color: #fff !important;
+  box-shadow: 0 0 0 3px #fff, 0 0 26px rgba(255, 255, 255, 0.65) !important;
+  transform: translateY(-10px) scale(1.12);
+}
 .panel-phase {
   font-size: 11px;
   color: var(--amber);
